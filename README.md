@@ -1,10 +1,18 @@
 # BattleDim
 
-BattleDim adjusts graphics as you switch between Final Fantasy XI windows. The window you play uses your chosen profile. Background windows use the lightest settings. When you stop BattleDim, each character gets its own settings back.
+BattleDim is a Windower 4 addon built for **multiboxing in Final Fantasy XI**. Enjoy full battle effects and detailed shadows in the window you're playing. To help improve performance, BattleDim filters out battle effects, turns off shadows and lowers the character display limit in your other windows.
+
+Your profile follows you in real time. As soon as another FFXI window gains focus, BattleDim applies your chosen settings there.
+
+**Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
 **[Download BattleDim 0.4.1 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.1.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.1.zip.sha256) · [Test results](TESTING.md)
 
 Windows · Windower 4 (x86) · Test build. XIris is optional. The ZIP includes the native DLL. GitHub's **Code → Download ZIP** contains source files only.
+
+![BattleDim profiles in Western Altepa Desert. High shows detailed shadows and a bright glow around Carbuncle. Medium keeps normal shadows without the extra glow. Low turns both off.](docs/profiles.png)
+
+*Compare Carbuncle's glow and the shadows underfoot. All three shots use XIris and HD textures.*
 
 ## Get started
 
