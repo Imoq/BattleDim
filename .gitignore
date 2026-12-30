@@ -1,0 +1,19 @@
+# Private runtime data, including recovery journals
+/data/*
+!/data/README.txt
+*.log
+
+# Local builds and test output
+/libs/
+/build/
+/out/
+/offline-*/
+/multi-*/
+*.exe
+*.dll
+*.obj
+*.exp
+*.lib
+*.pdb
+*.zip
+.vs/

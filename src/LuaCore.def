@@ -1,0 +1,17 @@
+LIBRARY LuaCore.dll
+EXPORTS
+lua_createtable
+lua_setfield
+lua_pushcclosure
+lua_pushstring
+lua_pushnil
+lua_pushinteger
+lua_pushnumber
+luaL_newstate
+luaL_loadfile
+luaL_openlibs
+lua_pcall
+lua_close
+lua_tolstring
+lua_type
+lua_tonumber

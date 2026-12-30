@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "config146.hpp"
+#include <cstdio>
+extern "C" {
+struct lua_State;
+using Callback=int(__cdecl*)(lua_State*);
+int lua_type(lua_State*,int);
+double lua_tonumber(lua_State*,int);
+void lua_createtable(lua_State*,int,int);
+void lua_pushcclosure(lua_State*,Callback,int);
+void lua_setfield(lua_State*,int,const char*);
+void lua_pushnil(lua_State*);
+void lua_pushinteger(lua_State*,int);
+void lua_pushnumber(lua_State*,double);
+void lua_pushstring(lua_State*,const char*);
+}
+namespace {
+effects::Api api{};
+bool maskArg(lua_State* L,int idx,int& out){
+    const double x=lua_type(L,idx)==3?lua_tonumber(L,idx):-1.0;
+    if (!(x>=0 && x<=effects::maxMask) || x!=static_cast<int>(x)) return false;
+    out=static_cast<int>(x);
+    return true;
+}
+template<effects::Mode M> int call(lua_State* L){
+    int v=-1; bool called=false;
+    int original=0,expected=0;
+    if constexpr (M!=effects::Mode::probe) {
+        const bool valid=maskArg(L,1,original);
+        if (!valid || !maskArg(L,2,expected)) {
+            lua_pushnil(L); lua_pushstring(L,valid?"invalid-expected":"invalid-original");
+            lua_pushinteger(L,0); return 3;
+        }
+    }
+    if (auto err=effects::guarded(api,M,v,original,expected,called)) {
+        lua_pushnil(L); lua_pushstring(L,err); lua_pushinteger(L,called ? 1:0); return 3;
+    }
+    lua_pushinteger(L,v);
+    lua_pushstring(L,api.set?"ready":"read-only");
+    return 2;
+}
+// No window titles, handles or process IDs are exposed or logged.
+// "changed" invalidates a sequence even when the next window is also external.
+const char* classify(HWND h) {
+    DWORD pid=0;
+    if(!h) return "none";
+    if(!GetWindowThreadProcessId(h,&pid) || !pid) return "unknown";
+    return pid==GetCurrentProcessId()?"self":"other";
+}
+int focus(lua_State* L){
+    static HWND previous=nullptr;
+    const HWND fg=GetForegroundWindow();
+    GUITHREADINFO gui{};
+    gui.cbSize=sizeof(gui);
+    const HWND active=GetGUIThreadInfo(0,&gui)?gui.hwndActive:nullptr;
+    lua_pushstring(L,classify(fg));
+    lua_pushstring(L,classify(active));
+    lua_pushinteger(L,fg!=previous?1:0);
+    previous=fg;
+    return 3;
+}
+int diagnostics(lua_State* L){
+    const auto c=effects::counts;
+    char summary[96]{};
+    std::snprintf(summary,sizeof(summary),"G%u S%u I%u P%u",c.reads,c.writes,c.metadata,c.pairs);
+    lua_pushstring(L,summary); return 1;
+}
+int clock_ms(lua_State* L){lua_pushnumber(L,static_cast<double>(GetTickCount64()));return 1;}
+}
+extern "C" int __cdecl luaopen__battledim021(lua_State* L){
+    lua_createtable(L,0,8);
+    auto bind=[L](const char* k,Callback f){lua_pushcclosure(L,f,0);lua_setfield(L,-2,k);};
+    bind("probe",call<effects::Mode::probe>); bind("apply",call<effects::Mode::apply>);
+    bind("show",call<effects::Mode::show>);
+    bind("restore",call<effects::Mode::restore>);bind("ms",clock_ms);bind("summary",diagnostics);bind("focus",focus);
+    lua_pushstring(L,"0.2.1");lua_setfield(L,-2,"version");
+    return 1;
+}
