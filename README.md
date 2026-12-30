@@ -26,6 +26,12 @@ Type a profile command **once in one window**, without Send. All local BattleDim
 
 All three profiles use the same minimum settings in the background. The profile lasts through zone changes. A new session starts in High.
 
+### Switching profiles mid-battle
+
+Say you normally play on High, but your frame rate drops when **Mireu** shows up in Domain Invasion. Type `//bdim medium` right in the middle of the fight to cut down on other players' effects while keeping your own and Mireu's visible. If things still feel choppy, try `//bdim low`.
+
+You can do the same in Besieged or Limbus (especially Apollyon). When the action dies down, `//bdim high` brings back all the spells, shadows and glowing avatars you love.
+
 <details>
 <summary>Exactly what changes in each profile</summary>
 
