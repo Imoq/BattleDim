@@ -95,7 +95,7 @@ Stop and unload the old version on all clients. Resolve any **PENDING** warning 
 
 ## Credits and license
 
-Imoq designed the use case and ran the multibox field tests. Teo (ChatGPT) developed the Lua addon, C++ helper and offline tests with Imoq and helped analyze the logs. SkyDive assisted with controlled visual and focus tests. Thanks to the player who suggested switching avatar auras with the profile.
+Imoq designed the use case and ran the multibox field tests. Teo (ChatGPT) developed the Lua addon, C++ helper and offline tests with Imoq and helped analyze the logs. SkyDive assisted with controlled visual and focus tests. Thanks to Retroraider for suggesting that avatar auras switch with the active profile.
 
 - The C++ configuration interface, entry layout and lookup patterns were adapted from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/config.lua), copyright © 2025 Ashita Development Team. See also the [visual settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L80-L86) and [filter documentation](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L288-L310).
 - The menu reader follows [XIris](https://github.com/KraturLabs/XIris) by KraturLabs and uses window identifiers from [RaraProjects/metrics](https://github.com/RaraProjects/metrics/blob/3c36097be9cd9567f939418f48cc7a169eee040d/windows/menu.lua#L26-L30).
