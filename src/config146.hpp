@@ -132,18 +132,27 @@ inline Focus whichWindow() {
     if(!h || !GetWindowThreadProcessId(h,&pid) || !pid) return Focus::unknown;
     return pid==GetCurrentProcessId()?Focus::front:Focus::back;
 }
-enum class Mode { probe, apply, show, restore };
+// Low quality in front still requires real foreground focus. Keep its
+// operations distinct from the per-window background operations.
+enum class Mode { probe, apply, show, restore, hide, medium, low };
+constexpr Focus requiredFocus(Mode op) {
+    if (op==Mode::apply) return Focus::back;
+    if (op==Mode::show || op==Mode::hide || op==Mode::medium || op==Mode::low) return Focus::front;
+    return Focus::unknown;
+}
 constexpr int visible(int original) { return original & camera; }
 // Targets are derived from the session's initial config. Only Effects is
 // writable. The previous mask is checked again immediately before any write.
 inline const char* action(Api& api,Mode op,int& value,Focus focus,int original,int expected,bool* called=nullptr) {
+    if (called) *called=false;
+    if (op!=Mode::probe && op!=Mode::show && op!=Mode::hide &&
+        op!=Mode::apply && op!=Mode::restore) return "invalid-operation";
     auto error=read(api,value);
     if (error || op==Mode::probe) return error;
     if (!api.set) return "no-verified-setter";
     if (original<0 || original>maxMask) return "invalid-original";
     if (expected!=original && expected!=dim(original) && expected!=visible(original)) return "invalid-expected";
-    if ((op==Mode::apply && focus!=Focus::back) ||
-        (op==Mode::show && focus!=Focus::front)) return "focus-changed";
+    if (op!=Mode::restore && focus!=requiredFocus(op)) return "focus-changed";
     if (op==Mode::restore && value==original) return nullptr;
     if (value!=expected) return "value-conflict";
     const int wanted=op==Mode::restore ? original : op==Mode::show ? visible(original) : dim(original);
@@ -156,7 +165,7 @@ inline const char* action(Api& api,Mode op,int& value,Focus focus,int original,i
 }
 inline const char* guarded(Api& api,Mode op,int& value,int original,int expected,bool& called) {
     __try {
-        const Focus focus=op==Mode::apply || op==Mode::show ? whichWindow() : Focus::unknown;
+        const Focus focus=requiredFocus(op)!=Focus::unknown ? whichWindow() : Focus::unknown;
         return action(api,op,value,focus,original,expected,&called);
     }
     __except(EXCEPTION_EXECUTE_HANDLER) { api=Api{}; return "native-fault"; }

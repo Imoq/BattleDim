@@ -7,18 +7,18 @@
 
 namespace visual {
 struct Setting {
-    int key, low, high, initial, front, back;
+    int key, low, high, initial, front, medium, back;
     constexpr bool contains(int x) const { return x>=low && x<=high; }
 };
-// Each setting has exactly two profile targets. Preserve 51 for a user's
+// Low in front shares the background targets. Preserve 51 for a user's
 // original model limit, but use the documented /localsettings maximum of 50.
 inline constexpr Setting settings[] = {
-    // key, min, max, default, foreground, background
-    {58,  0,  2,  0,  2,  1}, // Shadows (Normal = 0, Off = 1, High = 2)
-    {60, 25, 51, 50, 50, 25}, // Character Models Displayed
-    {62,  0, 25, 25, 25,  0}, // Clipping Plane
-    {63,  0,  1,  0,  0,  1}, // Footstep Effects (On = 0)
-    {64,  0,  3,  3,  3,  0}, // Animation Frame Rate
+    // key, min, max, default, high, medium, low/background
+    {58,  0,  2,  0,  2,  0,  1}, // Shadows (Normal = 0, Off = 1, High = 2)
+    {60, 25, 51, 50, 50, 38, 25}, // Character Models Displayed
+    {62,  0, 25, 25, 25, 13,  0}, // Clipping Plane
+    {63,  0,  1,  0,  0,  0,  1}, // Footstep Effects (On = 0)
+    {64,  0,  3,  3,  3,  3,  0}, // Animation Frame Rate
 };
 inline const Setting* lookup(int key) {
     for (const auto& item:settings) if (item.key==key) return &item;
@@ -41,21 +41,22 @@ inline const char* read(effects::Api& api,const Setting& item,int& value) {
 inline const char* action(effects::Api& api,effects::Mode op,int key,int& value,
                           effects::Focus focus,int original,int expected,bool& called) {
     using effects::Mode;
-    using effects::Focus;
     called=false;
     const auto item=lookup(key);
     if (!item) return "invalid-id";
     if (op==Mode::probe) return read(api,*item,value);
-    if (op!=Mode::show && op!=Mode::apply && op!=Mode::restore) return "invalid-operation";
+    if (op!=Mode::show && op!=Mode::medium && op!=Mode::low &&
+        op!=Mode::apply && op!=Mode::restore) return "invalid-operation";
     if (!item->contains(original)) return "invalid-original";
-    if (expected!=original && expected!=item->front && expected!=item->back) return "invalid-expected";
+    if (expected!=original && expected!=item->front && expected!=item->medium &&
+        expected!=item->back) return "invalid-expected";
     if (auto err=read(api,*item,value)) return err;
     if (!api.set) return "no-verified-setter";
-    if ((op==Mode::show && focus!=Focus::front) || (op==Mode::apply && focus!=Focus::back))
-        return "focus-changed";
+    if (op!=Mode::restore && focus!=effects::requiredFocus(op)) return "focus-changed";
     if (op==Mode::restore && value==original) return nullptr;
     if (value!=expected) return "value-conflict";
-    const int target=op==Mode::restore ? original : op==Mode::show ? item->front : item->back;
+    const int target=op==Mode::restore ? original : op==Mode::show ? item->front :
+                     op==Mode::medium ? item->medium : item->back;
     if (value==target) return nullptr;
     called=true;
     const int ret=api.set(item->key,target);
@@ -66,7 +67,7 @@ inline const char* action(effects::Api& api,effects::Mode op,int key,int& value,
 inline const char* guarded(effects::Api& api,effects::Mode op,int key,int& value,
                            int original,int expected,bool& called) {
     __try {
-        const auto focus=op==effects::Mode::apply || op==effects::Mode::show
+        const auto focus=effects::requiredFocus(op)!=effects::Focus::unknown
             ? effects::whichWindow() : effects::Focus::unknown;
         return action(api,op,key,value,focus,original,expected,called);
     }

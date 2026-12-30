@@ -46,7 +46,7 @@ local function start(base,behind)
     check(mask==target,'not active')
     if target~=base then check(read():find('pending 030 ',1,true),'missing journal') end
 end
-local m={version='0.3.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.4.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -61,6 +61,8 @@ local ids={58,60,62,63,64}
 local original={[58]=0,[60]=51,[62]=10,[63]=0,[64]=2}
 local fg={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3}
 local bg={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
+local med={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3}
+local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
 local live,visualWrites,fault={},0,nil
 local function expect(t)
     for _,id in ipairs(ids) do check(live[id]==t[id],'value for '..id) end
@@ -75,7 +77,7 @@ local function edit(id,base,before,desired)
     if p.id~=9876 or p.name~='Aster' or i.server~=6 or live[id]~=before
         or not read():find('pending 030 6-9876-Aster ',1,true) then fail('visual ownership') end
     if desired~=original then
-        if (front and desired~=fg) or (not front and desired~=bg) or i.zoning
+        if (front and desired~=fg and desired~=low and desired~=med) or (not front and desired~=bg) or i.zoning
             or (i.menu_open and menu~='other') then fail('unsafe visual switch') end
         if fault=='race' and id==62 then return nil,'focus-changed',0 end
     end
@@ -88,20 +90,23 @@ local function edit(id,base,before,desired)
     return live[id],'ready'
 end
 function m.front(id,base,before) return edit(id,base,before,fg) end
+function m.medium(id,base,before) return edit(id,base,before,med) end
+function m.low(id,base,before) return edit(id,base,before,low) end
 function m.back(id,base,before) return edit(id,base,before,bg) end
 function m.reset(id,base,before) return edit(id,base,before,original) end
-local function set(v,expected,wantFront)
+local function set(v,expected,wantFront,hide)
     if front~=wantFront or (i.menu_open and menu~='other') or not i.logged_in or i.zoning
         or not read():match('^pending 0[23][01] ')
         or i.server~=6 or p.id~=9876 or mask~=expected then fail('unsafe application') end
     if mode=='race' then return nil,'focus-changed',0 end
     if mode=='refuse' then return nil,'value-conflict',0 end
-    if front then shows=shows+1;mask=visible(v) else applies=applies+1;mask=dim(v) end
+    if front and not hide then shows=shows+1;mask=visible(v) else applies=applies+1;mask=dim(v) end
     if mode=='throw' then error('setter exception') end
     if mode=='readback' then return nil,'readback-failed',1 end
     return mask,'ready'
 end
 function m.apply(v,expected) return set(v,expected,false) end
+function m.hide(v,expected) return set(v,expected,true,true) end
 function m.show(v,expected) return set(v,expected,true) end
 function m.restore(v,expected)
     if p.id~=9876 or p.name~='Aster' or i.server~=6 then fail('restored into wrong client') end
@@ -110,8 +115,9 @@ function m.restore(v,expected)
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim030=m
-windower={addon_path='./',has_focus=function()return front end,
+package.loaded._battledim040=m
+local sent={}
+windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
     add_to_chat=function(_,s) msg[#msg+1]=s end,register_event=function(k,f) ev[k]=f end}
 coroutine.schedule=function(f,s)
@@ -312,6 +318,35 @@ for _,bad in ipairs({saved..' junk',saved:gsub(' 51 ',' 52 '),saved:gsub('Aster'
 end
 write('clean')
 print('PASS visual profiles, focused menus, conflicts, partial writes, interrupted focus, recovery and unchanged masks')
+-- One initial snapshot across local, IPC, focus, menu and zone changes.
+do
+    local function receive(s) ev['ipc message']('BattleDim:1:'..s) end
+    mask,front=42,true
+    receive('low');run(1000);done(42);expect(original)
+    cmd('medium');run(1000);expect(med);check(mask==0 and sent[1]=='BattleDim:1:medium')
+    local note1=read()
+    local before=visualWrites
+    cmd('medium');receive('medium');ev['addon command']('low','extra');run(1000)
+    check(visualWrites==before and #sent==2,'duplicate writes or broadcast')
+    i.menu_open,menu=true,'misc'
+    receive('low');run(3000);expect(med);check(mask==0,'premature low')
+    i.menu_open=false;run(1000);expect(low);check(mask==dim(42))
+    before=visualWrites
+    lose();run(2500);gain();run(500);check(visualWrites==before,'low did redundant work')
+    receive('high');run(500);expect(fg);check(mask==0)
+    receive('medium');run(500);expect(med);check(#sent==2 and read()==note1)
+    ev['outgoing chunk'](0x00D);done(42);expect(original)
+    receive('low');ev['zone change'](i.zone);run(3500);expect(low)
+    check(mask==dim(42) and read()==note1,'level during zone')
+    cmd('stop');receive('medium');run(1000);done(42);expect(original)
+    local send=windower.send_ipc_message
+    windower.send_ipc_message=function() error('offline') end
+    cmd('low');last('IPC failed');run(1000);expect(low)
+    windower.send_ipc_message=send
+    cmd('medium');run(1000);expect(med)
+    queue={};load();last('PENDING');cmd('restore');done(42);expect(original)
+    print('PASS 040 IPC, duplicate broadcasts, deferred menu, focus, zoning, offline fallback and medium recovery')
+end
 -- Private login opt-in. This sandbox is isolated from all real clients.
 local cfg=assert(io.open('data/autostart.txt','w'));cfg:write('auto\n');cfg:close()
 local function journal(v)
@@ -355,7 +390,7 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.3.0 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.4.0 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
 mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
 load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
 ev.unload();expect(original);done(0)

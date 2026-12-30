@@ -49,18 +49,23 @@ void test() {
         return visual::action(api,op,requested,value,focus,original,expected,called);
     };
     const visual::Setting cases[]={
-        {58,0,2,0,2,1},{60,25,51,50,50,25},{62,0,25,25,25,0},
-        {63,0,1,0,0,1},{64,0,3,3,3,0}
+        {58,0,2,0,2,0,1},{60,25,51,50,50,38,25},{62,0,25,25,25,13,0},
+        {63,0,1,0,0,0,1},{64,0,3,3,3,3,0}
     };
     using F=Focus;
     for (int key:{-1,0,57,59,61,65,146,999}) {
         requested=key;
         assert(run(Mode::probe,F::unknown,0,0));
         assert(run(Mode::apply,F::back,0,0));
+        assert(run(Mode::medium,F::front,0,0) && run(Mode::low,F::front,0,0));
         assert(!called && !writes && !reads);
     }
     for (const auto& s:cases) {
         requested=s.key;
+        for (auto invalid:{Mode::hide,static_cast<Mode>(99)}) {
+            const char* error=run(invalid,F::front,s.front,s.front);
+            assert(error && !std::strcmp(error,"invalid-operation") && !called);
+        }
         entry={};
         entry.key=s.key;entry.kind=4;entry.minValue=s.low;entry.maxValue=s.high;entry.initial=s.initial;
         for (int orig=s.low;orig<=s.high;++orig) {
@@ -80,6 +85,23 @@ void test() {
             assert(!run(Mode::restore,F::unknown,orig,s.back) && value==orig && !called);
             assert(!run(Mode::apply,F::back,orig,orig) && value==s.back && called==(orig!=s.back));
             assert(!run(Mode::restore,F::back,orig,s.back) && value==orig && called==(orig!=s.back));
+            // Every profile can follow any other one, including a focus
+            // change while applying low. Restoring must use the first baseline.
+            for (int previous:{orig,s.front,s.medium,s.back}) {
+                for (Mode op:{Mode::show,Mode::medium,Mode::low,Mode::apply}) {
+                    entry.value=previous;
+                    writes=0;
+                    const F real=op==Mode::apply ? F::back : F::front;
+                    const F wrong=real==F::front ? F::back : F::front;
+                    const int target=op==Mode::show?s.front:op==Mode::medium?s.medium:s.back;
+                    assert(run(op,wrong,orig,previous) && run(op,F::unknown,orig,previous));
+                    assert(!called && writes==0);
+                    assert(!run(op,real,orig,previous) && value==target && called==(target!=previous));
+                    assert(writes==(target==previous ? 0u : 1u));
+                    assert(!run(op,real,orig,target) && !called && value==target);
+                    assert(!run(Mode::restore,F::unknown,orig,target) && value==orig && called==(orig!=target));
+                }
+            }
         }
         // Refuse unexpected metadata or a value outside the native bounds.
         writes=0;
@@ -96,13 +118,17 @@ void test() {
         api.set=set;owner=nullptr;assert(run(Mode::apply,F::back,s.front,s.front) && !called);
         owner=&entry;
         assert(!writes);
-        for (auto outcome:{Result::reject,Result::stale,Result::missing}) {
-            result=outcome;
-            writes=reads=0;
-            const char* error=run(Mode::apply,F::back,s.front,s.front);
-            const char* want=outcome==Result::reject?"setter-failed":
-                outcome==Result::stale?"readback-failed":"no-entry";
-            assert(error && !std::strcmp(error,want) && called && writes==1 && reads==2);
+        for (Mode op:{Mode::apply,Mode::low,Mode::medium}) {
+            const int previous=op==Mode::medium ? s.back : s.front;
+            for (auto outcome:{Result::reject,Result::stale,Result::missing}) {
+                result=outcome;
+                entry.value=previous;
+                writes=reads=0;
+                const char* error=run(op,op==Mode::apply?F::back:F::front,previous,previous);
+                const char* want=outcome==Result::reject?"setter-failed":
+                    outcome==Result::stale?"readback-failed":"no-entry";
+                assert(error && !std::strcmp(error,want) && called && writes==1 && reads==2);
+            }
         }
         result=Result::ok;
     }
@@ -112,8 +138,10 @@ void test() {
     assert(run(Mode::restore,F::unknown,51,25) && !called);
     assert(run(Mode::restore,F::unknown,51,39) && !called);
     assert(run(Mode::apply,F::back,50,39) && !called);
+    assert(run(Mode::low,F::front,50,38) && !called);
+    assert(run(Mode::medium,F::front,50,39) && !called);
     assert(entry.value==39 && !writes);
-    std::puts("PASS visuals - all original values, focus, conflicts, exact restore, metadata and readback");
+    std::puts("PASS visuals - all original values, all quality transitions, focus, conflicts, exact restore, metadata and readback");
 }
 }
 void testMenu(){
@@ -167,6 +195,17 @@ int main() {
         return action(api,m,value,f,original,expected);
     };
     assert(!run(Mode::probe) && calls==0 && value==0);
+    for (auto invalid:{Mode::medium,Mode::low,static_cast<Mode>(99)}) {
+        const char* error=run(invalid,0,0,F::front);
+        assert(error && !std::strcmp(error,"invalid-operation") && !calls);
+    }
+    assert(run(Mode::hide,0,0,F::back) && run(Mode::hide,0,0,F::unknown) && !calls);
+    assert(run(Mode::hide,-1,0,F::front) && run(Mode::hide,0,42,F::front) && !calls);
+    bool called=false;
+    ignore=true;
+    const char* rejected=action(api,Mode::hide,value,F::front,0,0,&called);
+    assert(rejected && !std::strcmp(rejected,"setter-failed") && called && calls==1 && value==0);
+    ignore=false;
     for (int i=0;i<=maxMask;++i) {
         const int fg=i>=0x20000?0x20000:0;
         const int bg=fg+0x1fffe;
@@ -193,6 +232,15 @@ int main() {
         assert(run(Mode::restore,i,bg) && run(Mode::show,i,bg,F::front) && calls==toBack);
         v.value=bg;
         assert(!run(Mode::restore,i,bg,F::front) && value==i && calls==toBack*2);
+        // Low in the foreground preserves the screen-shake bit and can
+        // pass through the background and back without a redundant write.
+        calls=0;
+        assert(!run(Mode::hide,i,i,F::front) && value==bg && calls==toBack);
+        assert(!run(Mode::apply,i,bg) && value==bg && calls==toBack);
+        assert(!run(Mode::hide,i,bg,F::front) && value==bg && calls==toBack);
+        assert(!run(Mode::show,i,bg,F::front) && value==fg && calls==toBack+1);
+        assert(!run(Mode::hide,i,fg,F::front) && value==bg && calls==toBack+2);
+        assert(!run(Mode::restore,i,bg,F::front) && value==i && calls==toBack*2+2);
     }
     calls=0;v.value=0;
     assert(run(Mode::apply,-1) && run(Mode::apply,maxMask+1) && !calls);
@@ -239,5 +287,5 @@ int main() {
     code.resize(size-1);check("other-layout");
     code.clear();put(code,I);put(code,S,1);check("get-missing");
     assert(c.reads==0&&c.writes==1&&c.metadata==1&&!c.pairs);
-    std::puts("PASS native - 262144 foreground/background round trips, conflicts, exact G2 S1 I1 P2 layout and ambiguous/foreign rejections");
+    std::puts("PASS native - 262144 foreground/low/background round trips, conflicts, exact G2 S1 I1 P2 layout and ambiguous/foreign rejections");
 }

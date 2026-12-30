@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 package.cpath = './libs/?.dll'
-local m = require('_battledim030')
-assert(m.version == '0.3.0' and type(m.ms())=='number')
+local m = require('_battledim040')
+assert(m.version == '0.4.0' and type(m.ms())=='number')
 -- The test process has no game. No attempts to change settings.
 local allowed={self=true,other=true,none=true,unknown=true}
 local win,gui,changed=m.focus()
@@ -10,9 +10,10 @@ local a,b=m.probe()
 assert(a==nil and b=='no-ffxi',tostring(b))
 assert(m.menu()=='unknown')
 assert(m.summary()=='G0 S0 I0 P0')
-assert(type(m.apply)=='function' and type(m.show)=='function' and type(m.restore)=='function')
+assert(type(m.apply)=='function' and type(m.show)=='function'
+       and type(m.restore)=='function' and type(m.hide)=='function')
 print('PASS x86 LuaCore module load, clock, no-ffxi and exported interface')
-for _,fn in ipairs({m.apply,m.show,m.restore}) do
+for _,fn in ipairs({m.apply,m.show,m.hide,m.restore}) do
     for _,x in ipairs({false, '0', -1, 262144, 1.5, 0/0, math.huge}) do
         local v,e,called=fn(x)
         assert(v==nil and e=='invalid-original' and called==0)
@@ -35,8 +36,10 @@ local function failed(expected, fn, ...)
     if fn==m.visual then assert(called==nil) else assert(called==0) end
 end
 assert(type(m.visual)=='function' and type(m.front)=='function'
+       and type(m.medium)=='function' and type(m.low)=='function'
        and type(m.back)=='function' and type(m.reset)=='function')
-for _,fn in ipairs({m.visual,m.front,m.back,m.reset}) do
+local setters={m.front,m.medium,m.low,m.back,m.reset}
+for _,fn in ipairs({m.visual,m.front,m.medium,m.low,m.back,m.reset}) do
     failed('invalid-id',fn)
     for _,key in ipairs({false,'58',0,57,59,61,65,146,58.5,-1,math.huge,0/0}) do
         failed('invalid-id',fn,key,0,0)
@@ -45,7 +48,7 @@ end
 for _,spec in ipairs({{58,0,2},{60,25,51},{62,0,25},{63,0,1},{64,0,3}}) do
     local key,low,high=spec[1],spec[2],spec[3]
     failed('no-ffxi',m.visual,key)
-    for _,fn in ipairs({m.front,m.back,m.reset}) do
+    for _,fn in ipairs(setters) do
         failed('invalid-original',fn,key)
         failed('invalid-expected',fn,key,low)
         for _,x in ipairs({false,tostring(low),low-1,high+1,low+0.5,0/0,math.huge}) do
@@ -57,10 +60,14 @@ for _,spec in ipairs({{58,0,2},{60,25,51},{62,0,25},{63,0,1},{64,0,3}}) do
         end
     end
 end
-for _,fn in ipairs({m.front,m.back,m.reset}) do
+for _,fn in ipairs(setters) do
     failed('invalid-expected',fn,60,25,51)
     failed('invalid-expected',fn,60,32,33)
     failed('no-ffxi',fn,60,51,50)
+    failed('no-ffxi',fn,60,51,38)
     failed('no-ffxi',fn,60,51,25)
+    failed('no-ffxi',fn,58,2,0)
+    failed('no-ffxi',fn,62,25,13)
+    failed('invalid-expected',fn,62,25,12)
 end
-print('PASS visual ABI - five settings, strict arguments, model 51 restore and no game')
+print('PASS visual ABI - high, medium, low, background, model 51 restore and no game')

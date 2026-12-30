@@ -1,22 +1,51 @@
 # BattleDim testing notes
 
+## 0.4.0 · December 30, 2026
+
+### In-game profile switching
+
+We tried the three profiles with **12 Windower clients** running BattleDim in automatic mode. Each client started in high with the same original settings that 0.3.0 had just restored on unload.
+
+We ran `//bdim medium`, `//bdim low` and `//bdim high` twice in that order. Two clients issued the six commands. We used Alt+Tab to bring four different clients to the foreground during the test.
+
+| Check | Observed |
+| --- | --- |
+| Clients recording all six requests in order | 12 of 12 |
+| Remote receipts across the other 11 windows per command | 66 of 66, no duplicates |
+| Foreground checks matching the selected profile | 12 of 12 |
+| Background checks matching the minimum settings | 17 of 17 |
+
+During the second sequence we selected medium in one window and switched to another. The new foreground client reported normal shadows, 38 models, clipping at 13 and visible battle effects. We selected low there. The next two windows kept the minimum settings when brought forward, with no redundant writes. Selecting high brought the full foreground settings back.
+
+The checks compare the Effects mask and all five visual settings with the expected values. A receipt alone does not confirm a settings change. A client that stays in the background can accept a profile without changing anything until it gains focus. No waits, blocked changes or pending recovery warnings appeared during this check.
+
+This test covered profile delivery and focus switching. It did not measure performance differences between profiles or test stopping 0.4.0 in game.
+
+### Offline coverage
+
+The two twelve-process tests simulate Windower IPC delivery. Each client takes a turn originating all three profiles. They check foreground changes with and without a focus switch, background minimums, duplicate and malformed messages, and restoration from different profiles. The mock does not send real messages. The lifecycle tests also cover changing profiles during a menu hold and a zone transition, interrupted medium recovery, and local switching when IPC fails.
+
+### Repeating the check
+
+Use two or more automatic clients in a stable zone. Note their original settings. From one client choose medium, move to another and check its status. Choose low there, return to the first and check again. Choose high from any active client. Verify that each character restores its own originals on stop or unload. Keep other graphics settings unchanged for performance comparisons.
+
 ## 0.3.0 · December 30, 2026
 
 We ran BattleDim on **12 Windower clients** in town and during Domain Invasion in Escha – Zi'Tah. We switched between two game windows during the fight and briefly left all 12 in the background. The transition logs matched the requested profiles. On departure, all 12 clients verified their original settings. After the warp, all 12 verified the background profile.
 
 These checks tell us which settings FFXI reported. They cannot tell us whether every effect appeared, how many models were on screen, or how much work the game avoided. The fight still felt slower with the crowd attacking. We changed XIris picture settings during the event and have no matching run with BattleDim disabled. **The performance impact is still unknown.**
 
-### Interpreting the visual settings
+## Interpreting the visual settings
 
 `//bdim status` shows named shadow and footstep settings. Logs keep the native values.
 
-| Log field | FFXI setting | Front | Background |
-| --- | --- | ---: | ---: |
-| shadow | Shadows | 2 (High) | 1 (Off) |
-| models | Character Models Displayed | 50 | 25 |
-| clip | Clipping Plane | 25 | 0 |
-| steps | Footstep Effects | 0 (On) | 1 (Off) |
-| motion | Animation Frame Rate | 3 | 0 |
+| Log field | FFXI setting | High | Medium | Low or background |
+| --- | --- | ---: | ---: | ---: |
+| shadow | Shadows | 2 (High) | 0 (Normal) | 1 (Off) |
+| models | Character Models Displayed | 50 | 38 | 25 |
+| clip | Clipping Plane | 25 | 13 | 0 |
+| steps | Footstep Effects | 0 (On) | 0 (On) | 1 (Off) |
+| motion | Animation Frame Rate | 3 | 3 | 0 |
 
 Normal shadows use 0. We compared native ranges, saved settings and menu captures to infer the shadow mapping. The motion values are FFXI slider positions. They do not specify an FPS cap.
 
@@ -56,7 +85,8 @@ The sessions differed in system load, combat and focus changes. Some characters 
 Local diagnostic logging is enabled by default. BattleDim appends events to `data/<server>-<id>-<name>.log`. The corresponding `.txt` file is a recovery journal. Both stay local to the addon. The addon has no upload feature. If the folder is synced by another application, that application's settings still apply.
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
-- `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. A foreground mask is `0x00000` or `0x20000`. A background mask is `0x1FFFE` or `0x3FFFE`.
+- `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. In high and medium the foreground mask is `0x00000` or `0x20000`. In low and all background windows the mask is `0x1FFFE` or `0x3FFFE`.
+- `PROFILE requested` records the level and its origin. A background client stays at minimum, so a new request may require no writes. Check `level=` and the actual settings on the next foreground verification.
 - `WAIT` means a requested change was deferred. Use the next verification to establish which mask was actually applied. A wait alone cannot establish why another client slowed down.
 - `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](README.md#recovery) cover interrupted sessions.
 - `G2 S1 I1 P2` describes the matched configuration layout. These are counts of native lookup matches, unrelated to the number of effects, frames or live writes.

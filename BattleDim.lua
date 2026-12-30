@@ -2,11 +2,11 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.3.0'
+_addon.version='0.4.0'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
-local native_version='0.3.0'
+local native_version='0.4.0'
 local root=windower.addon_path..'data/'
 local native,session
 -- Local opt-in. A startup belongs to a single login, never to a zone.
@@ -22,11 +22,11 @@ local function dim(v) return 0x1fffe+visible(v) end
 -- Only AUTO controls these five native options. The DLL independently
 -- validates the allowed keys, ranges, profile targets and focus.
 local options={
-    {id=58,name='shadow', min=0,max=2, front=2,back=1},
-    {id=60,name='models', min=25,max=51,front=50,back=25},
-    {id=62,name='clip',   min=0,max=25,front=25,back=0},
-    {id=63,name='steps',  min=0,max=1, front=0,back=1},
-    {id=64,name='motion', min=0,max=3, front=3,back=0},
+    {id=58,name='shadow', min=0,max=2, front=2,medium=0,back=1},
+    {id=60,name='models', min=25,max=51,front=50,medium=38,back=25},
+    {id=62,name='clip',   min=0,max=25,front=25,medium=13,back=0},
+    {id=63,name='steps',  min=0,max=1, front=0,medium=0,back=1},
+    {id=64,name='motion', min=0,max=3, front=3,medium=3,back=0},
 }
 local function allowed(o,x)
     return type(x)=='number' and x>=o.min and x<=o.max and x==math.floor(x)
@@ -57,12 +57,22 @@ local function snapshot(c,base)
     c.view,c.current=base or {},live
     for n,o in ipairs(options) do
         local v=live[n]
-        if base and v~=base[n] and v~=o.front and v~=o.back then
+        if base and v~=base[n] and v~=o.front and v~=o.medium and v~=o.back then
             return false,o.name..' changed to '..v..', original '..base[n]
         end
         c.view[n]=base and base[n] or v
     end
     return true
+end
+local function view_target(o,front,quality)
+    if not front or quality=='low' then return o.back end
+    return quality=='medium' and o.medium or o.front
+end
+local function effect_target(c,front)
+    return front and c.quality~='low' and visible(c.original) or dim(c.original)
+end
+local function level_label(c)
+    return c.quality and ' level='..c.quality or ''
 end
 local function check_view(c,front)
     if not c.view then return true,false end
@@ -71,14 +81,15 @@ local function check_view(c,front)
     local different=false
     for n,o in ipairs(options) do
         if t[n]~=c.current[n] then return false,o.name..' changed to '..t[n] end
-        if t[n]~=(front and o.front or o.back) then different=true end
+        if t[n]~=view_target(o,front,c.quality) then different=true end
     end
     return true,different
 end
 local function set_view(c,front)
-    local fn=front and native.front or native.back
+    local fn=not front and native.back or c.quality=='medium' and native.medium
+        or c.quality=='low' and native.low or native.front
     for n,o in ipairs(options) do
-        local target=front and o.front or o.back
+        local target=view_target(o,front,c.quality)
         if c.current[n]~=target then
             c.tryIndex,c.tryValue=n,target
             local v,why,called=fn(o.id,c.view[n],c.current[n])
@@ -147,7 +158,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim030')
+    local ok,m=pcall(require,'_battledim040')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -351,7 +362,7 @@ local function inspect(mode,loginKey)
             elseif reason then state='WAITING ('..reason..')'
             else state='WAITING (focus)' end
         end
-        local summary=session.mode:upper()..' '..state..' '..fmt(v)..' original '..fmt(session.original)
+        local summary=session.mode:upper()..' '..state..' '..fmt(v)..' original '..fmt(session.original)..level_label(session)
         if session.view then
             local live,whyView=read_view()
             if not live then report(c,summary..' (unavailable '..whyView..')');return end
@@ -404,7 +415,7 @@ local function switch(c,front,state)
         report(c,'FOCUS stable. No change.')
         return
     end
-    local target=front and visible(c.original) or dim(c.original)
+    local target=effect_target(c,front)
     local ok,needs=check_view(c,front)
     if not ok then stop(needs);return end
     if target~=v or needs then
@@ -426,7 +437,7 @@ local function switch(c,front,state)
         c.active=nil
     end
     if target~=v then
-        local fn=front and native.show or native.apply
+        local fn=not front and native.apply or c.quality=='low' and native.hide or native.show
         c.attempt=target
         local after,reason,called=fn(c.original,c.expected)
         if after~=target then
@@ -447,7 +458,7 @@ local function switch(c,front,state)
     end
     c.active,c.stable,c.last=state,nil,nil
     c.verify=native.ms()+2000
-    record(c,state..' verified '..fmt(target)..' original '..fmt(c.original)..describe(c.current)..(v==target and not needs and ' (unchanged)' or ''))
+    record(c,state..' verified '..fmt(target)..' original '..fmt(c.original)..describe(c.current)..level_label(c)..(v==target and not needs and ' (unchanged)' or ''))
 end
 local function poll(c)
     if leaving then return end
@@ -511,11 +522,12 @@ local function schedule(c)
         if session==c and not pcall(schedule,c) then stop('scheduler error') end
     end, c.active=='BACKGROUND' and 0.5 or 0.25)
 end
-local function start(mode,loginKey)
+local function start(mode,loginKey,quality)
     local c=inspect(mode,loginKey)
     if not c then return end
+    c.quality=mode=='auto' and (quality or 'high') or nil
     session=c
-    local settings=mode=='auto' and (' front '..fmt(visible(c.original))..' back '..fmt(dim(c.original))) or ''
+    local settings=mode=='auto' and (' front '..fmt(effect_target(c,true))..' back '..fmt(dim(c.original))..level_label(c)) or ''
     local ready=mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings
     record(c,ready..describe(c.view)..'. //bdim stop')
     say(ready..'. //bdim stop')
@@ -533,8 +545,8 @@ local function queue_login(name)
         if ok and c and usable(i) and (not name or name=='' or name==c.name) then
             if key==c.key and zone==i.zone then
                 boot=nil
-                record(c,'STARTUP 0.3.0 local - stable login')
-                local good=pcall(start,'auto',key)
+                record(c,'STARTUP 0.4.0 local - stable login')
+                local good=pcall(start,'auto',key,token.quality)
                 if not good then
                     if session then stop('startup error') end
                     report(c,'BLOCKED - startup error. Check //bdim status.')
@@ -570,8 +582,45 @@ local function listen(key,fn)
         end
     end)
 end
-listen('addon command',function(cmd)
+-- IPC carries only a profile choice. Never forward a received message,
+-- execute commands from a peer, or restart an explicitly stopped client.
+local wire={high='BattleDim:1:high',medium='BattleDim:1:medium',low='BattleDim:1:low'}
+local profiles={}
+for level,message in pairs(wire) do profiles[message]=level end
+local function choose(level,remote)
+    local c=session
+    if not c then
+        if boot then boot.quality=level
+        elseif not remote then start('auto',nil,level) end
+        return
+    end
+    if c.mode~='auto' then
+        if not remote then say('Finish the diagnostic first. //bdim stop') end
+        return
+    end
+    record(c,'PROFILE requested level='..level..' source='..(remote and 'ipc' or 'local'))
+    if c.quality==level then return end
+    c.quality=level
+    -- Background is identical across levels. Reevaluate an active window
+    -- through the regular menu/focus checks, keeping the original snapshot.
+    if c.active=='FOREGROUND' then c.active=nil end
+    if not c.active then poll(c) end
+end
+listen('ipc message',function(message)
+    local level=profiles[message]
+    if level then choose(level,true) end
+end)
+listen('addon command',function(cmd,...)
     cmd=(cmd or 'status'):lower()
+    if wire[cmd] then
+        if select('#',...)>0 then say('Use //bdim high | medium | low');return end
+        if session and session.mode~='auto' then say('Finish the diagnostic first. //bdim stop');return end
+        choose(cmd,false)
+        if not boot and (not session or session.mode~='auto') then return end
+        local sent,result=pcall(windower.send_ipc_message,wire[cmd])
+        say('Profile '..cmd..(sent and result~=false and ' sent to AUTO clients.' or ' local only. IPC failed.'))
+        return
+    end
     if cmd=='auto' or cmd=='test' or cmd=='focus' or cmd=='stop' or cmd=='restore' then boot=nil end
     if cmd=='menus' then watch_menus()
     elseif cmd=='auto' or cmd=='test' or cmd=='focus' then start(cmd)
@@ -579,7 +628,7 @@ listen('addon command',function(cmd)
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim auto | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | auto | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
     local f=io.open(root..'autostart.txt','r')

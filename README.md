@@ -2,20 +2,22 @@
 
 BattleDim switches Final Fantasy XI's graphics settings as you move between Windower windows. See spells, weapon skills and shadows in the window you're playing. Let the other clients use lighter settings until you switch back.
 
-**0.3.0 · Windows · Windower 4 (x86)** · In testing. [Field notes and limitations](TESTING.md)
+**0.4.0 · Windows · Windower 4 (x86)** · In testing. [Profile switching on 12 clients](TESTING.md#in-game-profile-switching)
 
 ## How it works
 
-Run `//bdim auto` to save the current character's preferences and start switching. Each client keeps its own originals, even if you normally hide effects on that character.
+Run `//bdim auto` on each client or enable [automatic start](#automatic-start). Each saves its own preferences and starts in **high**. Choose a different profile from any active client. Type the command once, without Send.
 
-| FFXI setting | Active window | Background windows |
-| --- | --- | --- |
-| Battle effects | Visible | Filtered |
-| Shadows | High | Off |
-| Character Models Displayed | 50 | 25 |
-| Clipping Plane | Maximum | Minimum |
-| Footstep Effects | On | Off |
-| Animation Frame Rate | Maximum | Minimum |
+| Native FFXI setting | `//bdim high` | `//bdim medium` | `//bdim low` | Any background window |
+| --- | --- | --- | --- | --- |
+| Battle effects | Visible | Visible | Filtered | Filtered |
+| Shadows | High | Normal | Off | Off |
+| Character Models Displayed | 50 | 38 | 25 | 25 |
+| Clipping Plane | 25/25 | 13/25 | 0/25 | 0/25 |
+| Footstep Effects | On | On | Off | Off |
+| Animation Frame Rate | Maximum | Maximum | Minimum | Minimum |
+
+Try **medium** to keep spell and weapon skill effects while reducing shadows, model count and the game's clipping distance. **Low** hides combat effects even in the active window. Switch back with `//bdim high`. The profiles leave XIris distance overrides alone.
 
 **Stop with `//bdim stop` to restore your own settings.** A normal unload also attempts to restore them. Stop before editing preferences in the game.
 
@@ -38,11 +40,15 @@ From the repository root, adjust the Windower path and run
 The build runs [offline tests](TESTING.md#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
 
 1. If upgrading, stop and unload the old version on every client. Back up the addon and **keep its entire `data\` folder**. Resolve any pending recovery first.
-2. Under `Windower4\addons\BattleDim\`, put `BattleDim.lua` at the top level and the built `_battledim030.dll` in `libs\`. Create a writable `data\` folder if needed. Update the Lua and DLL together.
+2. Under `Windower4\addons\BattleDim\`, put `BattleDim.lua` at the top level and the built `_battledim040.dll` in `libs\`. Create a writable `data\` folder if needed. Update the Lua and DLL together.
 3. Note your settings in **Config → Effects, Misc. and Misc. 2**. On a logged-in character, close those menus and run `//lua load BattleDim`. Check for `READY`. A nonzero mask is normal. If you see `BLOCKED` or `PENDING`, see [Recovery](#recovery).
 4. Run `//bdim auto`. Switch away for a few seconds and return. Check `//bdim status`, then try `//bdim stop` and confirm the original settings.
 
 ### Multiple clients
+
+The three profile commands send a single message over Windower IPC to other local clients, including characters outside the party. Clients running BattleDim 0.4.0 in automatic mode or waiting for automatic startup follow that choice. A local profile command starts an idle sender. A remote message leaves stopped, idle and diagnostic clients alone.
+
+Changing profiles preserves the original snapshot through focus and zone changes. The choice is temporary. New sessions start in high. Send the same command again to include a late arrival. A sent message confirms dispatch only. Use `//bdim status` on another client to check the selected level. If IPC fails, the sender can still switch locally.
 
 With Windower's Send addon, run these lines separately. `@all` includes every local client receiving Send, even outside the party. Each window reports its own status.
 
@@ -62,9 +68,12 @@ By default the addon loads idle. For automatic switching at login, add `lua load
 
 | Command | What it does |
 | --- | --- |
-| `//bdim auto` | Start automatic switching. Repeating the command reports status. |
+| `//bdim high` | Use full foreground settings on all automatic clients. |
+| `//bdim medium` | Reduce shadows, model count and clipping in front on all automatic clients. |
+| `//bdim low` | Use background settings in every window running automatic mode. |
+| `//bdim auto` | Start automatic switching on this client. Repeating the command reports status. |
 | `//bdim status` | Show the current state, Effects mask and active visual settings. |
-| `//bdim stop` | Stop switching and restore the snapshot. |
+| `//bdim stop` | Stop switching on this client and restore its snapshot. |
 | `//bdim restore` | Recover a pending snapshot for this character. If active, stop first. |
 | `//bdim menus` | Log menu classes and menu/chat flags for 30 seconds. Repeat to stop. |
 | `//bdim focus` | While idle, observe one focus cycle without changing settings. |

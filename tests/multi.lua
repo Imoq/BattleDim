@@ -4,11 +4,11 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim030')
+local real=require('_battledim040')
 local result,reason=real.probe()
-assert(real.version=='0.3.0' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.4.0' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
-for _,name in ipairs({'visual','front','back','reset'}) do assert(type(real[name])=='function',name) end
+for _,name in ipairs({'visual','front','back','reset','medium','low','hide'}) do assert(type(real[name])=='function',name) end
 assert(type(real.ms())=='number' and type(real.focus())=='string')
 local names={}
 for n=1,12 do names[n]='Player'..string.char(64+n) end
@@ -32,6 +32,7 @@ local mask,applied,shown,restored,failed=original,0,0,0,nil
 -- Independent expected values. Include complete preset matches as well as
 -- mixed and intermediate values that must survive every zone and restart.
 local high={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3}
+local medium={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3}
 local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
 local initialProfile=slot==1 and high or slot==2 and low or {
     [58]=slot%3,[60]=slot==12 and 51 or 25+slot,[62]=(slot*7)%26,
@@ -50,7 +51,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.3.0',ms=function() return clock end}
+local m={version='0.4.0',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -65,29 +66,30 @@ local function set(base,expected,target,kind)
     if base~=original then return fail(kind..' wrong character or temporary baseline') end
     if expected~=mask then return fail(kind..' unexpected previous mask') end
     if kind~='restore' then
-        if front()~=(kind=='show') or (i.menu_open and menu~='other') or i.zoning then
+        if front()~=(kind=='show' or kind=='hide') or (i.menu_open and menu~='other') or i.zoning then
             return fail('unsafe '..kind)
         end
     end
     if mask~=target then
         if kind=='show' then shown=shown+1
-        elseif kind=='apply' then applied=applied+1
+        elseif kind=='apply' or kind=='hide' then applied=applied+1
         else restored=restored+1 end
         mask=target
     end
     return mask,'ready'
 end
 function m.apply(base,expected) return set(base,expected,filtered,'apply') end
+function m.hide(base,expected) return set(base,expected,filtered,'hide') end
 function m.show(base,expected) return set(base,expected,visible,'show') end
 function m.restore(base,expected) return set(base,expected,original,'restore') end
 function m.visual(id)
     if current[id]==nil then return fail('unexpected setting '..tostring(id)) end
     return current[id],'ready'
 end
-local function setVisual(id,base,expected,profile)
+local function setVisual(id,base,expected,profile,wantFront)
     if current[id]==nil or base~=baseVisual[id] then return fail('wrong visual baseline '..tostring(id)) end
     if expected~=current[id] then return fail('unexpected previous value '..id) end
-    if profile~=baseVisual and (front()~=(profile==high) or i.zoning or
+    if profile~=baseVisual and (front()~=wantFront or i.zoning or
         (i.menu_open and menu~='other')) then return fail('unsafe profile change '..id) end
     if current[id]~=profile[id] then
         current[id]=profile[id]
@@ -95,13 +97,17 @@ local function setVisual(id,base,expected,profile)
     end
     return current[id],'ready'
 end
-function m.front(id,base,expected) return setVisual(id,base,expected,high) end
-function m.back(id,base,expected) return setVisual(id,base,expected,low) end
+function m.front(id,base,expected) return setVisual(id,base,expected,high,true) end
+function m.medium(id,base,expected) return setVisual(id,base,expected,medium,true) end
+function m.low(id,base,expected) return setVisual(id,base,expected,low,true) end
+function m.back(id,base,expected) return setVisual(id,base,expected,low,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
-package.loaded._battledim030=m
+package.loaded._battledim040=m
+local sent={}
 _addon={}
 windower={addon_path='./',has_focus=front,
     ffxi={get_player=function() return p end,get_info=function() return i end},
+    send_ipc_message=function(message) sent[#sent+1]=message;return true end,
     add_to_chat=function(_,s) lastMessage=s end,
     register_event=function(k,f)
         events[k]=events[k] or {}
@@ -132,9 +138,31 @@ end
 local function profileIs(target,label)
     for id,v in pairs(target) do check(current[id]==v,label..' setting '..id) end
 end
-local function steady(label)
-    check(mask==(front() and visible or filtered),label)
-    profileIs(front() and high or low,label)
+local function steady(label,quality)
+    local target=front() and (quality or high) or low
+    check(mask==(target==low and filtered or visible),label)
+    profileIs(target,label)
+end
+-- All workers replay the same ordered broadcasts. Exactly one worker
+-- originates each message and the other eleven simulate Windower delivery.
+local function broadcast(level,profile)
+    local wire='BattleDim:1:'..level
+    local sentBefore,was=#sent,writes()
+    local target=front() and profile or low
+    local changes=mask==(target==low and filtered or visible) and 0 or 1
+    for id,v in pairs(target) do if current[id]~=v then changes=changes+1 end end
+    if front() then emit('addon command',level)
+    else emit('ipc message',wire) end
+    run(3)
+    steady('profile change without a focus event '..level,profile)
+    check(#sent==sentBefore+(front() and 1 or 0),'one local broadcast, no IPC echo')
+    if front() then check(sent[#sent]==wire,'unexpected wire format') end
+    check(writes()==was+changes,'extra profile writes '..level)
+    local count=#sent
+    emit('ipc message',wire)
+    run(3)
+    steady('duplicate IPC '..level,profile)
+    check(#sent==count and writes()==was+changes,'duplicate IPC had side effects')
 end
 local function baseline(label)
     check(mask==original,label)
@@ -225,6 +253,36 @@ for round=1,4 do
         check(writes()-before==((previous or front()) and 6 or 0),'redundant rotation writes')
     end
 end
+-- Every client sends while focused and later becomes a recipient. Rotate
+-- through the entire cohort with unchanged focus during each level change.
+local beforeInvalid=writes()
+for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
+                     'BattleDim:1:stop','BattleDim:1:unknown','low'}) do
+    emit('ipc message',bad)
+    run(2)
+    steady('ignore foreign or invalid IPC')
+end
+check(writes()==beforeInvalid and #sent==0,'unexpected IPC activity')
+for k=1,#names do
+    broadcast('medium',medium)
+    selectWindow(owner%#names+1)
+    run(4)
+    steady('medium followed focus',medium)
+    broadcast('low',low)
+    local beforeLow=writes()
+    selectWindow(owner%#names+1)
+    run(4)
+    steady('low stays at minimum in front',low)
+    check(writes()==beforeLow,'low rewrote identical values on a focus change')
+    broadcast('high',high)
+    -- One slot back produces a net one-slot rotation per triplet.
+    selectWindow(owner==1 and #names or owner-1)
+    run(4)
+    steady('high followed focus')
+end
+table.sort(sent)
+check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:low,BattleDim:1:medium',
+      'each worker must originate each profile once')
 p.status=0
 emit('status change',0,1)
 run(4)
@@ -265,6 +323,7 @@ check(writes()==manualStop,'manual stop stays idle')
 emit('addon command','auto')
 run(8)
 steady('arm before unload')
+broadcast('medium',medium)
 emit('unload')
 baseline('unload restore')
 local atUnload=writes()
