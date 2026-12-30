@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Only an in-process fake. Never loads POL, FFXI or Windower.
-#include "../src/config146.hpp"
+#include "../src/menu.hpp"
 #include <cstdio>
 #include <cassert>
 #include <vector>
@@ -21,7 +21,45 @@ static int __cdecl setStub(int k,int x){
     return ignore?-1:0;
 }
 static const Entry* __fastcall infoStub(void* obj,void*,int k){assert(obj==&v && k==id);return &v;}
+void testMenu(){
+    using ui::Menu;
+    assert(ui::classify("menu    fxfilter")==Menu::effects);
+    assert(ui::classify("menu    cfilter ")==Menu::other);
+    assert(ui::classify("menu    actionm1")==Menu::other);
+    assert(ui::classify("menu    configwi")==Menu::other);
+    assert(ui::classify("menu    inventor")==Menu::other);
+    assert(ui::classify("menu    mgcmenu ")==Menu::other);
+    assert(ui::classify("menu            ")==Menu::unknown);
+    assert(ui::classify("menu    fxfi ter")==Menu::unknown);
+    assert(ui::classify("notmenu fxfilter")==Menu::unknown);
+    assert(ui::classify("menu    fxfilte\0")==Menu::unknown);
+    assert(ui::focused(nullptr)==Menu::unknown);
+    BYTE head[0x74]{},data[0x46+16]{};
+    const BYTE* win=head;
+    const BYTE* def=data;
+    const auto slot=reinterpret_cast<const BYTE*>(&win);
+    std::memcpy(head+4,&def,sizeof(def));
+    std::memcpy(data+0x46,"menu    fxfilter",16);
+    assert(ui::focused(slot)==Menu::effects);
+    head[0x70]=1; assert(ui::focused(slot)==Menu::unknown);
+    head[0x70]=0;head[0x10]=0xe;assert(ui::focused(slot)==Menu::unknown);
+    head[0x10]=0;std::memcpy(data+0x46,"menu    actionm2",16);
+    assert(ui::focused(slot)==Menu::other);
+    win=nullptr;assert(ui::focused(slot)==Menu::unknown);
+    std::vector<BYTE> sample;
+    for(auto b:ui::focusPattern) sample.push_back(b<0?0:static_cast<BYTE>(b));
+    const auto base=reinterpret_cast<uintptr_t>(slot);
+    std::memcpy(sample.data()+16,&base,sizeof(base));
+    assert(ui::focusSlot(sample.data(),sample.size(),base,4)==slot);
+    assert(!ui::focusSlot(sample.data(),sample.size()-1,base,4));
+    assert(!ui::focusSlot(sample.data(),sample.size(),base+4,8));
+    auto duplicate=sample;
+    duplicate.insert(duplicate.end(),sample.begin(),sample.end());
+    assert(!ui::focusSlot(duplicate.data(),duplicate.size(),base,4));
+    std::puts("PASS menu - Effects, ordinary, ambiguous, inactive, unavailable, malformed and stale windows");
+}
 int main() {
+    testMenu();
     v.key=id; v.kind=4; v.maxValue=-1;
     void* owner=&v;
     Api api{setStub,infoStub,&owner};

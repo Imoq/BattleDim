@@ -11,6 +11,7 @@ if ($HostPath -ne (Join-Path $TestDir 'test-host.exe')) {throw 'Expected the off
 $run=Join-Path $TestDir ('multi-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run | Out-Null
 New-Item -ItemType Directory -Path "$run\data" | Out-Null
+[IO.File]::WriteAllText("$run\data\autostart.txt","auto")
 Copy-Item -LiteralPath "$TestDir\BattleDim.lua","$PSScriptRoot\multi.lua" -Destination $run
 Write-Host "12-worker sandbox: $run"
 

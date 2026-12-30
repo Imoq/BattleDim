@@ -4,9 +4,9 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim021')
+local real=require('_battledim023')
 local result,reason=real.probe()
-assert(real.version=='0.2.1' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.2.3' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
 assert(type(real.ms())=='number' and type(real.focus())=='string')
 local names={}
@@ -40,7 +40,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.2.1',ms=function() return clock end}
+local m={version='0.2.3',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -49,11 +49,13 @@ function m.focus()
     return signal,signal,changed
 end
 function m.probe() return mask,'ready' end
+local menu='other'
+function m.menu() return menu end
 local function set(base,expected,target,kind)
     if base~=original then return fail(kind..' wrong character or temporary baseline') end
     if expected~=mask then return fail(kind..' unexpected previous mask') end
     if kind~='restore' then
-        if front()~=(kind=='show') or i.menu_open or i.chat_open or i.zoning then
+        if front()~=(kind=='show') or (i.menu_open and menu~='other') or i.zoning then
             return fail('unsafe '..kind)
         end
     end
@@ -68,7 +70,7 @@ end
 function m.apply(base,expected) return set(base,expected,filtered,'apply') end
 function m.show(base,expected) return set(base,expected,visible,'show') end
 function m.restore(base,expected) return set(base,expected,original,'restore') end
-package.loaded._battledim021=m
+package.loaded._battledim023=m
 _addon={}
 windower={addon_path='./',has_focus=front,
     ffxi={get_player=function() return p end,get_info=function() return i end},
@@ -122,16 +124,26 @@ local function barrier(path,want)
     error(p.name..' timed out waiting for '..path)
 end
 
+if mixed then
+    local key=i.server..'-'..p.id..'-'..p.name
+    local f=assert(io.open('data/'..key..'.txt','w'))
+    assert(f:write(('pending 021 %s %d %d %d\n'):format(key,original,visible,filtered)))
+    f:close()
+    mask=slot%3==1 and filtered or slot%3==2 and visible or original
+end
+local persisted=mask
+i.logged_in=false
 dofile('BattleDim.lua')
 emit('load')
 run(4)
-check(mask==original and writes()==0,'automatic writes on load')
+check(mask==persisted and writes()==0,'automatic writes on load')
 signal('ready')
 barrier('go.txt')
-emit('addon command','auto')
+i.logged_in=true
+emit('login',p.name)
 run(8)
 steady('arm from foreground or background')
-check(writes()==(original==mask and 0 or 1),'initial write count')
+check(writes()==(persisted==mask and 0 or 1),'initial write count')
 local initialWrites=writes()
 signal('active')
 -- All 12 contexts must coexist before any worker proceeds to the first restore.
@@ -149,7 +161,8 @@ for round=1,4 do
     for k=1,#names do
         local previous=front()
         if previous then
-            i.menu_open=round==1 or round==3
+            menu=round==1 and 'effects' or round==4 and 'unknown' or 'other'
+            i.menu_open=round~=2
             i.chat_open=round==2 or round==3
         end
         run(1)
@@ -158,8 +171,12 @@ for round=1,4 do
         run(1)
         if front() then steady('foreground within one second') end
         run(3)
-        if previous and round<4 then
-            check((mask==original or mask==visible) and applied==before,'open UI at focus loss')
+        if previous then
+            if round==1 or round==4 then
+                check(mask==visible and applied==before,'Effects or unrecognized menu at focus loss')
+            else
+                steady('chat or ordinary menu at focus loss')
+            end
         end
         i.menu_open,i.chat_open=false,false
         run(8)
@@ -185,7 +202,7 @@ for _,zone in ipairs({33,291,247}) do
     run(8)
     steady('post-zone focus')
 end
-emit('addon command','stop')
+emit('outgoing chunk',0x0E7,string.rep('\0',6)..string.char(3)..'\0',nil,false,false)
 check(mask==original,'manual stop restore')
 local atStop=writes()
 run(8)

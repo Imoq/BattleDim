@@ -1,5 +1,11 @@
 # BattleDim testing notes
 
+## Field update · December 30, 2026
+
+We used 0.2.2 during two Odyssey runs with six participants at a time and 12 clients open. One background client later waited with an unsent command in the input line. No Effects editor was open. This prompted the change in 0.2.3.
+
+We loaded 0.2.3 on 12 clients in town. In a focused check, a draft left in chat allowed switching in both directions. Opening Config → Effects deferred a background change until focus returned. The next background transition verified after closing the editor. These checks cover the menu change. We have no controlled performance comparison for this version.
+
 ## First day of testing · December 29, 2026
 
 **The visual behavior worked in our first field trial. We have yet to establish a resource saving.**
@@ -33,9 +39,13 @@ Debug logging is enabled during the proof of concept. BattleDim appends events t
 - `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](README.md#recovery) cover interrupted sessions.
 - `G2 S1 I1 P2` describes the matched configuration layout. These are counts of native lookup matches, unrelated to the number of effects, frames or live writes.
 
-### Reading a wait in 0.2.2
+### Reading a wait
 
-The log now pairs each observed wait with its end. This synthetic example shows a window that came back to the foreground while a menu was still open.
+In 0.2.3, look for 'effects', 'menu-unknown' or 'zone-or-login'. Ordinary chat and recognized unrelated menus no longer cause a wait. Use //bdim menus to log changes in menu state without collecting text. The older example below explains how to interpret 0.2.2 logs.
+
+### Historical example from 0.2.2
+
+The log pairs each observed wait with its end. This synthetic example shows a window that came back to the foreground while a menu was still open.
 
 ```text
 WAIT target=BACKGROUND reason=menu

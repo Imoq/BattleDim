@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "config146.hpp"
+#include "menu.hpp"
 #include <cstdio>
 extern "C" {
 struct lua_State;
@@ -59,6 +59,10 @@ int focus(lua_State* L){
     previous=fg;
     return 3;
 }
+int menuState(lua_State* L){
+    lua_pushstring(L,ui::label(ui::current(api)));
+    return 1;
+}
 int diagnostics(lua_State* L){
     const auto c=effects::counts;
     char summary[96]{};
@@ -67,12 +71,12 @@ int diagnostics(lua_State* L){
 }
 int clock_ms(lua_State* L){lua_pushnumber(L,static_cast<double>(GetTickCount64()));return 1;}
 }
-extern "C" int __cdecl luaopen__battledim021(lua_State* L){
-    lua_createtable(L,0,8);
+extern "C" int __cdecl luaopen__battledim023(lua_State* L){
+    lua_createtable(L,0,9);
     auto bind=[L](const char* k,Callback f){lua_pushcclosure(L,f,0);lua_setfield(L,-2,k);};
-    bind("probe",call<effects::Mode::probe>); bind("apply",call<effects::Mode::apply>);
+    bind("menu",menuState); bind("probe",call<effects::Mode::probe>); bind("apply",call<effects::Mode::apply>);
     bind("show",call<effects::Mode::show>);
     bind("restore",call<effects::Mode::restore>);bind("ms",clock_ms);bind("summary",diagnostics);bind("focus",focus);
-    lua_pushstring(L,"0.2.1");lua_setfield(L,-2,"version");
+    lua_pushstring(L,"0.2.3");lua_setfield(L,-2,"version");
     return 1;
 }

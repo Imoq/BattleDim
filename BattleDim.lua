@@ -1,14 +1,16 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- BattleDim by Alex and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
+-- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
-_addon.author='Alex & Teo (ChatGPT)'
-_addon.version='0.2.2'
+_addon.author='Imoq & Teo (ChatGPT)'
+_addon.version='0.2.3'
 _addon.commands={'bdim'}
 
--- The native interface and journal format are unchanged from 0.2.1.
-local native_version='0.2.1'
+-- DLL 0.2.3 adds a read-only menu classifier. Keep the 021 recovery format.
+local native_version='0.2.3'
 local root=windower.addon_path..'data/'
 local native,session
+-- Local opt-in. A startup belongs to a single login, never to a zone.
+local boot,autostart
 local leaving=false
 local settle=0
 local function say(s) windower.add_to_chat(207,'BattleDim '.._addon.version..': '..s) end
@@ -48,7 +50,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim021')
+    local ok,m=pcall(require,'_battledim023')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -119,12 +121,48 @@ local function end_wait(c,outcome,now)
     record(c,('WAIT_END target=%s reason=%s elapsed_ms=%.0f outcome=%s'):format(
         h.target,h.reason,(now or native.ms())-h.since,outcome))
 end
+-- Never infer an Effects editor from chat. Windower's menu flag doesn't
+-- identify the editor. Inspect the focused window only when a menu is up.
+local function menu_reason(i)
+    if i.menu_open==false then return end
+    if i.menu_open==true then
+        local state=native.menu()
+        if state=='other' then return end
+        if state=='effects' then return 'effects' end
+    end
+    return 'menu-unknown'
+end
 local function wait_reason(i)
     if not usable(i) then return 'zone-or-login' end
-    if i.menu_open==true and i.chat_open==true then return 'menu+chat' end
-    if i.menu_open==true then return 'menu' end
-    if i.chat_open==true then return 'chat' end
-    if i.menu_open~=false or i.chat_open~=false then return 'unknown' end
+    return menu_reason(i)
+end
+-- Explicit, time-limited observation for testing inside the client. Only the
+-- classification and two booleans are logged. No user input or raw UI data.
+local watching
+local function watch_menus()
+    if watching then watching=nil;say('MENU WATCH stopped.');return end
+    local c,i=identity()
+    if not c or not usable(i) or not load_native() then return end
+    local v,reason=native.probe()
+    if not valid(v) or reason~='ready' then say('MENU WATCH unavailable.');return end
+    watching=c
+    local deadline=native.ms()+30000
+    local previous
+    local function sample()
+        if watching~=c then return end
+        local info=same(c)
+        if not usable(info) or info.zone~=i.zone or native.ms()>=deadline then
+            watching=nil;record(c,'MENU WATCH ended');return
+        end
+        local key=table.concat({tostring(info.menu_open),tostring(info.chat_open),native.menu()},'/')
+        if key~=previous then
+            record(c,'MENU WATCH open/chat/class='..key)
+            previous=key
+        end
+        coroutine.schedule(sample,0.25)
+    end
+    say('MENU WATCH for 30s. Log only. Auto mode unchanged.')
+    sample()
 end
 local function release(c,why)
     -- An unavailable diagnostic clock must never prevent restoration.
@@ -162,8 +200,8 @@ end
 local function manual()
     if session then stop('manual');return end
     local c,i=identity()
-    if not c or not usable(i) or windower.has_focus()~=true or i.menu_open~=false then
-        say('Return to the character in front, logged in, with menus closed.');return
+    if not c or not usable(i) or windower.has_focus()~=true then
+        say('Return to the character in front, logged in.');return
     end
     local s=read_note(c)
     if s=='clean' then report(c,'No pending recovery.');return end
@@ -171,6 +209,8 @@ local function manual()
     if not original then report(c,'BLOCKED - unknown journal. Check Effects manually.');return end
     if not load_native() then return end
     local v=native.probe()
+    if not valid(v) then say('Cannot read Effects. No change.');return end
+    if menu_reason(i) then say('Close Effects or the unidentified menu before recovery.');return end
     if v~=original and v~=dim(original) and (version~='021' or v~=visible(original)) then
         report(c,'BLOCKED - different setting '..fmt(v)..'. Saved original '..fmt(original)..
             '. Original On rows (1-18) = '..positions(original)..'.');return
@@ -178,9 +218,10 @@ local function manual()
     c.saved,c.original,c.expected=s,original,v
     if release(c,'manual recovery') then say('RESTORED '..fmt(original)..' verified. Idle.') end
 end
-local function inspect(mode)
+local function inspect(mode,loginKey)
     local c,i=identity()
     if not c or not usable(i) then say('Wait for login and zoning to finish.');return end
+    if loginKey and c.key~=loginKey then say('BLOCKED - login changed. No change.');return end
     if not load_native() then return end
     local v,why=native.probe()
     if not valid(v) or why~='ready' then
@@ -192,8 +233,9 @@ local function inspect(mode)
         local desired=type(front)=='boolean' and (front and 'FOREGROUND' or 'BACKGROUND')
         local state=session.active
         if not state or state~=desired then
+            local reason=menu_reason(i)
             if native.ms()<settle or i.zone~=session.zone then state='WAITING (zone)'
-            elseif i.menu_open~=false or i.chat_open~=false then state='WAITING (menu/chat)'
+            elseif reason then state='WAITING ('..reason..')'
             else state='WAITING (focus)' end
         end
         report(c,session.mode:upper()..' '..state..' '..fmt(v)..' original '..fmt(session.original))
@@ -201,7 +243,17 @@ local function inspect(mode)
     end
     local s=read_note(c)
     if s~='clean' then
-        local base=from_note(c,s)
+        local base,format=from_note(c,s)
+        -- Continue only a fully verified journal for this identity. Keep
+        -- the original on disk until normal verified restoration. There
+        -- is no special startup setter, even if the old mask was saved.
+        if mode=='auto' and loginKey==c.key and format=='021' and base
+            and (v==base or v==visible(base) or v==dim(base)) and read_note(c)==s then
+            c.saved,c.original,c.expected=s,base,v
+            c.mode,c.zone=mode,i.zone
+            record(c,'RESUME verified journal original '..fmt(base)..' current '..fmt(v))
+            return c
+        end
         report(c,base and ('PENDING '..fmt(v)..' original '..fmt(base)..'. Bring forward and use //bdim restore.')
             or 'BLOCKED - cannot verify journal. No change.');return
     end
@@ -212,7 +264,7 @@ local function inspect(mode)
     return c
 end
 local function eligible(c,i,front)
-    return usable(i) and i.zone==c.zone and i.menu_open==false and i.chat_open==false
+    return usable(i) and i.zone==c.zone and not menu_reason(i)
         and windower.has_focus()==front and native.ms()>=settle
 end
 local function switch(c,front,state)
@@ -316,13 +368,44 @@ local function schedule(c)
         if session==c and not pcall(schedule,c) then stop('scheduler error') end
     end, c.active=='BACKGROUND' and 0.5 or 0.25)
 end
-local function start(mode)
-    local c=inspect(mode)
+local function start(mode,loginKey)
+    local c=inspect(mode,loginKey)
     if not c then return end
     session=c
     local settings=mode=='auto' and (' front '..fmt(visible(c.original))..' back '..fmt(dim(c.original))) or ''
     report(c,mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings..'. //bdim stop')
     schedule(c)
+end
+local function queue_login(name)
+    if not autostart or session then return end
+    local token={}
+    boot=token
+    local attempts,key,zone=0
+    local function check()
+        if boot~=token or session then return end
+        attempts=attempts+1
+        local ok,c,i=pcall(identity)
+        if ok and c and usable(i) and (not name or name=='' or name==c.name) then
+            if key==c.key and zone==i.zone then
+                boot=nil
+                record(c,'STARTUP 0.2.3 local - stable login')
+                local good=pcall(start,'auto',key)
+                if not good then
+                    if session then stop('startup error') end
+                    report(c,'BLOCKED - startup error. Check //bdim status.')
+                end
+                return
+            end
+            key,zone=c.key,i.zone
+        else
+            key,zone=nil,nil
+        end
+        if attempts>=120 or not pcall(coroutine.schedule,check,1) then
+            boot=nil
+            say('No stable login. Check //bdim status before //bdim auto.')
+        end
+    end
+    coroutine.schedule(check,4)
 end
 local function arrival(why)
     leaving=false
@@ -344,14 +427,22 @@ local function listen(key,fn)
 end
 listen('addon command',function(cmd)
     cmd=(cmd or 'status'):lower()
-    if cmd=='auto' or cmd=='test' or cmd=='focus' then start(cmd)
+    if cmd=='auto' or cmd=='test' or cmd=='focus' or cmd=='stop' or cmd=='restore' then boot=nil end
+    if cmd=='menus' then watch_menus()
+    elseif cmd=='auto' or cmd=='test' or cmd=='focus' then start(cmd)
     elseif cmd=='stop' then
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim auto | stop | status | restore | test | focus') end
+    else say('//bdim auto | stop | status | restore | test | focus | menus') end
 end)
-listen('load',function() inspect() end)
+listen('load',function()
+    local f=io.open(root..'autostart.txt','r')
+    if f then autostart=f:read('*l')=='auto';f:close() end
+    if not autostart then inspect();return end
+    local i=windower.ffxi.get_info()
+    if i and i.logged_in then queue_login() end
+end)
 listen('gain focus',function()
     if not session then return end
     session.stable=nil
@@ -360,9 +451,18 @@ listen('gain focus',function()
 end)
 listen('lose focus',function() if session then session.stable=nil end end)
 -- Observe transitions only. Never modify, send or cancel packets.
-windower.register_event('outgoing chunk',function(id,_,_,injected)
+windower.register_event('outgoing chunk',function(id,original,modified,injected,blocked)
     if injected then return end
-    if id==0x00D then
+    -- Windower's logout request is visible before the logout callback
+    -- can lose the player's identity. Observe only, never edit the chunk.
+    if id==0x0E7 and not blocked then
+        local bytes=type(modified)=='string' and modified or original
+        local kind=type(bytes)=='string' and bytes:byte(7)
+        if kind==1 or kind==3 then
+            boot=nil
+            stop(kind==3 and 'shutdown request' or 'logout request')
+        end
+    elseif id==0x00D then
         leaving=true
         clear_cycle('leaving zone')
     elseif id==0x00C and leaving then arrival('loaded') end
@@ -371,10 +471,13 @@ windower.register_event('incoming chunk',function(id,_,_,injected)
     if id==0x00A and leaving and not injected then arrival('incoming zone') end
 end)
 listen('zone change',function() arrival('zone') end)
-listen('logout',function() stop('logout');leaving=true end)
-listen('unload',function() stop('unload') end)
-listen('login',function()
+listen('logout',function() watching=nil;boot=nil;stop('logout');leaving=true end)
+listen('unload',function() watching=nil;boot=nil;stop('unload') end)
+listen('login',function(name)
+    boot=nil
+    watching=nil
     stop('new login')
     leaving=false
     if native then settle=native.ms()+2000 end
+    queue_login(name)
 end)
