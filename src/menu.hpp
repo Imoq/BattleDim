@@ -8,9 +8,11 @@
 
 namespace ui {
 using effects::dataRange;
-enum class Menu { unknown, other, effects };
+enum class Menu { unknown, other, effects, misc, misc2 };
 inline const char* label(Menu state) {
     if (state==Menu::effects) return "effects";
+    if (state==Menu::misc) return "misc";
+    if (state==Menu::misc2) return "misc2";
     return state==Menu::other ? "other" : "unknown";
 }
 constexpr int focusPattern[] = {0x8b,0x48,0x0c,0x85,0xc9,0x74,-1,0x8b,0x51,0x08,
@@ -27,6 +29,8 @@ inline const BYTE* focusSlot(const BYTE* code,size_t length,uintptr_t base,size_
 inline Menu classify(const char* id) {
     if (std::memcmp(id,"menu    ",8)) return Menu::unknown;
     if (!std::memcmp(id+8,"fxfilter",8)) return Menu::effects;
+    if (!std::memcmp(id+8,"conf3win",8)) return Menu::misc;
+    if (!std::memcmp(id+8,"conf6win",8)) return Menu::misc2;
     // A blank, truncated or malformed resource is not evidence of another menu.
     bool padded=false;
     for (int j=8;j<16;++j) {

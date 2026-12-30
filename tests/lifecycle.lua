@@ -44,9 +44,9 @@ local function start(base,behind)
     cmd('auto');last('AUTO READY');run(2500)
     local target=behind and dim(base) or visible(base)
     check(mask==target,'not active')
-    if target~=base then check(read():find('pending 021 ',1,true),'missing journal') end
+    if target~=base then check(read():find('pending 030 ',1,true),'missing journal') end
 end
-local m={version='0.2.3',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.3.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -57,9 +57,42 @@ function m.probe()
 end
 local menu,reads='effects',0
 function m.menu() reads=reads+1;return menu end
+local ids={58,60,62,63,64}
+local original={[58]=0,[60]=51,[62]=10,[63]=0,[64]=2}
+local fg={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3}
+local bg={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
+local live,visualWrites,fault={},0,nil
+local function expect(t)
+    for _,id in ipairs(ids) do check(live[id]==t[id],'value for '..id) end
+end
+for _,id in ipairs(ids) do live[id]=original[id] end
+function m.visual(id)
+    if fault=='probe' and id==60 then return nil,'wrong-range' end
+    if live[id]==nil then fail('not whitelisted') end
+    return live[id],'ready'
+end
+local function edit(id,base,before,desired)
+    if p.id~=9876 or p.name~='Aster' or i.server~=6 or live[id]~=before
+        or not read():find('pending 030 6-9876-Aster ',1,true) then fail('visual ownership') end
+    if desired~=original then
+        if (front and desired~=fg) or (not front and desired~=bg) or i.zoning
+            or (i.menu_open and menu~='other') then fail('unsafe visual switch') end
+        if fault=='race' and id==62 then return nil,'focus-changed',0 end
+    end
+    if live[id]==desired[id] or base~=original[id] then fail('wrong or redundant visual write') end
+    live[id]=desired[id];visualWrites=visualWrites+1
+    if id==62 and desired~=original then
+        if fault=='readback' then return nil,'readback-failed',1 end
+        if fault=='throw' then error('visual exception') end
+    end
+    return live[id],'ready'
+end
+function m.front(id,base,before) return edit(id,base,before,fg) end
+function m.back(id,base,before) return edit(id,base,before,bg) end
+function m.reset(id,base,before) return edit(id,base,before,original) end
 local function set(v,expected,wantFront)
     if front~=wantFront or (i.menu_open and menu~='other') or not i.logged_in or i.zoning
-        or not read():find('pending 021 ',1,true)
+        or not read():match('^pending 0[23][01] ')
         or i.server~=6 or p.id~=9876 or mask~=expected then fail('unsafe application') end
     if mode=='race' then return nil,'focus-changed',0 end
     if mode=='refuse' then return nil,'value-conflict',0 end
@@ -77,7 +110,7 @@ function m.restore(v,expected)
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim023=m
+package.loaded._battledim030=m
 windower={addon_path='./',has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
     add_to_chat=function(_,s) msg[#msg+1]=s end,register_event=function(k,f) ev[k]=f end}
@@ -242,6 +275,43 @@ start(0,true);ev.unload();run(2000);done(0);check(#queue==0)
 start(262143);ev.unload();run(2000);done(262143);check(#queue==0)
 check(shows>5 and applies>5 and restores>5,'coverage')
 print('PASS lifecycle - two modes, old journals, identity, zone, unload, crash recovery, edit conflicts and failures')
+-- AUTO must set the visual options even when the Effects mask is already correct.
+expect(original)
+local writes=visualWrites
+start(0);expect(fg);local saved=read()
+cmd('status');last('shadow=High models=50 clip=25 steps=On motion=3')
+check(saved=='pending 030 6-9876-Aster 0 0 131070 0 51 10 0 2','full snapshot')
+run(5000);check(visualWrites==writes+4,'only changed values')
+for _,editor in ipairs({'misc','misc2'}) do
+    i.menu_open=true;menu=editor;lose();run(3000);expect(fg)
+    cmd('status');last('WAITING ('..editor..')')
+    i.menu_open=false;run(2500);expect(bg)
+    cmd('status');last('shadow=Off models=25 clip=0 steps=Off motion=0')
+    i.menu_open=true;gain();run(1500);expect(bg)
+    i.menu_open=false;run(1000);expect(fg)
+end
+menu='effects';cmd('stop');expect(original);done(0)
+writes=visualWrites
+cmd('test');lose();run(3000);gain();done(0)
+check(visualWrites==writes,'one-shot test stays Effects only')
+fault='probe';cmd('auto');last('BLOCKED');done(0);expect(original)
+for _,why in ipairs({'readback','throw'}) do
+    fault=why;cmd('auto');run(3000);last('STOP');done(0);expect(original)
+end
+fault='race';cmd('auto');run(2500)
+check(live[58]==2 and live[60]==50 and live[62]==10,'partial focus change')
+fault=nil;lose();run(2500);expect(bg);gain();run(1000);expect(fg);cmd('stop');done(0);expect(original)
+-- Crash between two setters followed by manual recovery.
+start(0,true);queue={};live[58]=2;live[60]=51;front=true;load();last('PENDING')
+cmd('restore');done(0);expect(original)
+start(12,true);live[60]=34;run(3000);last('PENDING')
+check(mask==12 and live[58]==0 and live[60]==34 and live[64]==2,'external edit preserved')
+gain();cmd('restore');last('BLOCKED');live[60]=51;cmd('restore');done(12);expect(original)
+for _,bad in ipairs({saved..' junk',saved:gsub(' 51 ',' 52 '),saved:gsub('Aster','Other'),saved:sub(1,-3)}) do
+    write(bad);cmd('auto');last('BLOCKED');cmd('restore');last('BLOCKED');expect(original)
+end
+write('clean')
+print('PASS visual profiles, focused menus, conflicts, partial writes, interrupted focus, recovery and unchanged masks')
 -- Private login opt-in. This sandbox is isolated from all real clients.
 local cfg=assert(io.open('data/autostart.txt','w'));cfg:write('auto\n');cfg:close()
 local function journal(v)
@@ -270,7 +340,7 @@ for _,base in ipairs({0,0x20001,0x3ffff,42}) do
             mask,front=current,fg
             write(journal(base));load();run(4000)
             check(mask==current and read()==journal(base),'baseline before stability')
-            run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base),'auto resume')
+            run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','030',1)..' 0 51 10 0 2','auto resume')
             cmd('status');last(('original 0x%05X'):format(base))
             logout_request(1,false,false);done(base)
             ev.logout();run(3000);done(base)
@@ -285,4 +355,8 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.2.3 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.3.0 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
+load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
+ev.unload();expect(original);done(0)
+print('PASS 030 login recovery and original visual preferences including 51 models')

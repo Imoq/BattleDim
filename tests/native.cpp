@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Only an in-process fake. Never loads POL, FFXI or Windower.
 #include "../src/menu.hpp"
+#include "../src/visual.hpp"
 #include <cstdio>
 #include <cassert>
 #include <vector>
@@ -21,9 +22,105 @@ static int __cdecl setStub(int k,int x){
     return ignore?-1:0;
 }
 static const Entry* __fastcall infoStub(void* obj,void*,int k){assert(obj==&v && k==id);return &v;}
+namespace visualTests {
+static Entry entry{};
+static unsigned writes,reads;
+static int requested;
+enum class Result { ok, reject, stale, missing };
+static Result result=Result::ok;
+static int __cdecl set(int key,int x) {
+    assert(key==requested && x>=entry.minValue && x<=entry.maxValue);
+    ++writes;
+    if (result==Result::reject) return -1;
+    if (result!=Result::stale) entry.value=x;
+    return 0;
+}
+static const Entry* __fastcall info(void* obj,void*,int key) {
+    assert(obj==&entry && key==requested);
+    ++reads;
+    return result==Result::missing && writes ? nullptr : &entry;
+}
+void test() {
+    void* owner=&entry;
+    Api api{set,info,&owner};
+    int value=-1;
+    bool called=false;
+    auto run=[&](Mode op,Focus focus,int original,int expected) {
+        return visual::action(api,op,requested,value,focus,original,expected,called);
+    };
+    const visual::Setting cases[]={
+        {58,0,2,0,2,1},{60,25,51,50,50,25},{62,0,25,25,25,0},
+        {63,0,1,0,0,1},{64,0,3,3,3,0}
+    };
+    using F=Focus;
+    for (int key:{-1,0,57,59,61,65,146,999}) {
+        requested=key;
+        assert(run(Mode::probe,F::unknown,0,0));
+        assert(run(Mode::apply,F::back,0,0));
+        assert(!called && !writes && !reads);
+    }
+    for (const auto& s:cases) {
+        requested=s.key;
+        entry={};
+        entry.key=s.key;entry.kind=4;entry.minValue=s.low;entry.maxValue=s.high;entry.initial=s.initial;
+        for (int orig=s.low;orig<=s.high;++orig) {
+            entry.value=orig;
+            reads=writes=0;
+            assert(!run(Mode::probe,F::unknown,0,0) && !called && value==orig && reads==1);
+            assert(run(Mode::show,F::back,orig,orig) && run(Mode::show,F::unknown,orig,orig));
+            assert(run(Mode::apply,F::front,orig,orig) && run(Mode::apply,F::unknown,orig,orig));
+            assert(run(Mode::restore,F::unknown,s.low-1,orig) && run(Mode::apply,F::back,s.high+1,orig));
+            assert(run(Mode::apply,F::back,orig,s.high+1) && !called && !writes);
+            assert(!run(Mode::show,F::front,orig,orig) && value==s.front && called==(orig!=s.front));
+            assert(!run(Mode::show,F::front,orig,s.front) && value==s.front && !called);
+            assert(!run(Mode::apply,F::back,orig,s.front) && value==s.back && called);
+            assert(run(Mode::show,F::front,orig,s.front) && !called);
+            assert(!run(Mode::show,F::front,orig,s.back) && value==s.front && called);
+            assert(!run(Mode::restore,F::unknown,orig,s.front) && value==orig && called==(orig!=s.front));
+            assert(!run(Mode::restore,F::unknown,orig,s.back) && value==orig && !called);
+            assert(!run(Mode::apply,F::back,orig,orig) && value==s.back && called==(orig!=s.back));
+            assert(!run(Mode::restore,F::back,orig,s.back) && value==orig && called==(orig!=s.back));
+        }
+        // Refuse unexpected metadata or a value outside the native bounds.
+        writes=0;
+        entry.value=s.front;
+        for (auto field:{&entry.key,&entry.kind,&entry.minValue,&entry.maxValue,&entry.initial}) {
+            ++*field;
+            assert(run(Mode::apply,F::back,s.front,s.front) && !called);
+            --*field;
+        }
+        entry.value=s.high+1;assert(run(Mode::apply,F::back,s.front,s.front) && !called);
+        entry.value=s.low-1;assert(run(Mode::probe,F::unknown,0,0) && !called);
+        entry.value=s.front;
+        api.set=nullptr;assert(run(Mode::apply,F::back,s.front,s.front) && !called);
+        api.set=set;owner=nullptr;assert(run(Mode::apply,F::back,s.front,s.front) && !called);
+        owner=&entry;
+        assert(!writes);
+        for (auto outcome:{Result::reject,Result::stale,Result::missing}) {
+            result=outcome;
+            writes=reads=0;
+            const char* error=run(Mode::apply,F::back,s.front,s.front);
+            const char* want=outcome==Result::reject?"setter-failed":
+                outcome==Result::stale?"readback-failed":"no-entry";
+            assert(error && !std::strcmp(error,want) && called && writes==1 && reads==2);
+        }
+        result=Result::ok;
+    }
+    requested=60;
+    entry={};entry.key=60;entry.kind=4;entry.minValue=25;entry.maxValue=51;entry.initial=50;
+    entry.value=39;writes=0;
+    assert(run(Mode::restore,F::unknown,51,25) && !called);
+    assert(run(Mode::restore,F::unknown,51,39) && !called);
+    assert(run(Mode::apply,F::back,50,39) && !called);
+    assert(entry.value==39 && !writes);
+    std::puts("PASS visuals - all original values, focus, conflicts, exact restore, metadata and readback");
+}
+}
 void testMenu(){
     using ui::Menu;
     assert(ui::classify("menu    fxfilter")==Menu::effects);
+    assert(ui::classify("menu    conf3win")==Menu::misc);
+    assert(ui::classify("menu    conf6win")==Menu::misc2);
     assert(ui::classify("menu    cfilter ")==Menu::other);
     assert(ui::classify("menu    actionm1")==Menu::other);
     assert(ui::classify("menu    configwi")==Menu::other);
@@ -60,6 +157,7 @@ void testMenu(){
 }
 int main() {
     testMenu();
+    visualTests::test();
     v.key=id; v.kind=4; v.maxValue=-1;
     void* owner=&v;
     Api api{setStub,infoStub,&owner};

@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- One worker per process, with the same data/ directory in a fresh sandbox.
--- Real LuaCore and addon Lua, simulated client clock, Windower and Effects.
+-- Real LuaCore and addon Lua, simulated client clock, Windower and settings.
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim023')
+local real=require('_battledim030')
 local result,reason=real.probe()
-assert(real.version=='0.2.3' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.3.0' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
+for _,name in ipairs({'visual','front','back','reset'}) do assert(type(real[name])=='function',name) end
 assert(type(real.ms())=='number' and type(real.focus())=='string')
 local names={}
 for n=1,12 do names[n]='Player'..string.char(64+n) end
@@ -28,7 +29,16 @@ local i={logged_in=true,zone=247,server=6,menu_open=false,chat_open=false,zoning
 -- Slot 3 requires a real foreground change in both datasets on initial arm.
 local clock,owner,lastOwner=0,3,nil
 local mask,applied,shown,restored,failed=original,0,0,0,nil
-local function writes() return applied+shown+restored end
+-- Independent expected values. Include complete preset matches as well as
+-- mixed and intermediate values that must survive every zone and restart.
+local high={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3}
+local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
+local initialProfile=slot==1 and high or slot==2 and low or {
+    [58]=slot%3,[60]=slot==12 and 51 or 25+slot,[62]=(slot*7)%26,
+    [63]=slot%2,[64]=slot%4}
+local baseVisual,current,visualWrites={},{},0
+for id,v in pairs(initialProfile) do baseVisual[id],current[id]=v,v end
+local function writes() return applied+shown+restored+visualWrites end
 local events,queue,lastMessage={},{},'(no message)'
 local function front() return slot==owner end
 local function check(ok,phase)
@@ -40,7 +50,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.2.3',ms=function() return clock end}
+local m={version='0.3.0',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -70,7 +80,25 @@ end
 function m.apply(base,expected) return set(base,expected,filtered,'apply') end
 function m.show(base,expected) return set(base,expected,visible,'show') end
 function m.restore(base,expected) return set(base,expected,original,'restore') end
-package.loaded._battledim023=m
+function m.visual(id)
+    if current[id]==nil then return fail('unexpected setting '..tostring(id)) end
+    return current[id],'ready'
+end
+local function setVisual(id,base,expected,profile)
+    if current[id]==nil or base~=baseVisual[id] then return fail('wrong visual baseline '..tostring(id)) end
+    if expected~=current[id] then return fail('unexpected previous value '..id) end
+    if profile~=baseVisual and (front()~=(profile==high) or i.zoning or
+        (i.menu_open and menu~='other')) then return fail('unsafe profile change '..id) end
+    if current[id]~=profile[id] then
+        current[id]=profile[id]
+        visualWrites=visualWrites+1
+    end
+    return current[id],'ready'
+end
+function m.front(id,base,expected) return setVisual(id,base,expected,high) end
+function m.back(id,base,expected) return setVisual(id,base,expected,low) end
+function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
+package.loaded._battledim030=m
 _addon={}
 windower={addon_path='./',has_focus=front,
     ffxi={get_player=function() return p end,get_info=function() return i end},
@@ -101,8 +129,16 @@ local function selectWindow(n)
     owner=n
     if was~=front() then emit(front() and 'gain focus' or 'lose focus') end
 end
+local function profileIs(target,label)
+    for id,v in pairs(target) do check(current[id]==v,label..' setting '..id) end
+end
 local function steady(label)
     check(mask==(front() and visible or filtered),label)
+    profileIs(front() and high or low,label)
+end
+local function baseline(label)
+    check(mask==original,label)
+    profileIs(baseVisual,label)
 end
 local function signal(s)
     local f=assert(io.open('ready-'..slot..'.txt','w'))
@@ -143,7 +179,9 @@ i.logged_in=true
 emit('login',p.name)
 run(8)
 steady('arm from foreground or background')
-check(writes()==(persisted==mask and 0 or 1),'initial write count')
+local required=persisted==mask and 0 or 1
+for id,v in pairs(baseVisual) do if current[id]~=v then required=required+1 end end
+check(writes()==required,'initial write count')
 local initialWrites=writes()
 signal('active')
 -- All 12 contexts must coexist before any worker proceeds to the first restore.
@@ -166,14 +204,15 @@ for round=1,4 do
             i.chat_open=round==2 or round==3
         end
         run(1)
-        local before=applied
+        local before=writes()
         selectWindow(owner%#names+1)
         run(1)
         if front() then steady('foreground within one second') end
         run(3)
         if previous then
             if round==1 or round==4 then
-                check(mask==visible and applied==before,'Effects or unrecognized menu at focus loss')
+                check(mask==visible and writes()==before,'Effects or unrecognized menu at focus loss')
+                profileIs(high,'held profile')
             else
                 steady('chat or ordinary menu at focus loss')
             end
@@ -181,6 +220,9 @@ for round=1,4 do
         i.menu_open,i.chat_open=false,false
         run(8)
         steady('combat rotation '..round..'/'..k)
+        -- Each switch between presets changes all five fields. The mask
+        -- changes once as well. Other clients keep their background profile.
+        check(writes()-before==((previous or front()) and 6 or 0),'redundant rotation writes')
     end
 end
 p.status=0
@@ -189,10 +231,12 @@ run(4)
 steady('return to idle')
 for _,zone in ipairs({33,291,247}) do
     emit('outgoing chunk',0x00D)
-    check(mask==original,'pre-zone restore')
+    baseline('pre-zone restore')
+    local atZone=writes()
     i.zoning=true
     run(3)
-    check(mask==original,'zone transition')
+    baseline('zone transition')
+    check(writes()==atZone,'writes during zone transition')
     local prev=i.zone
     i.zone,i.zoning=zone,false
     emit('zone change',zone,prev)
@@ -203,7 +247,7 @@ for _,zone in ipairs({33,291,247}) do
     steady('post-zone focus')
 end
 emit('outgoing chunk',0x0E7,string.rep('\0',6)..string.char(3)..'\0',nil,false,false)
-check(mask==original,'manual stop restore')
+baseline('shutdown request restore')
 local atStop=writes()
 run(8)
 check(mask==original and writes()==atStop,'stop stays idle')
@@ -213,8 +257,16 @@ steady('second arm')
 selectWindow(owner%#names+1)
 run(8)
 steady('second arm switch')
+emit('addon command','stop')
+baseline('manual stop restore')
+local manualStop=writes()
+run(8)
+check(writes()==manualStop,'manual stop stays idle')
+emit('addon command','auto')
+run(8)
+steady('arm before unload')
 emit('unload')
-check(mask==original,'unload restore')
+baseline('unload restore')
 local atUnload=writes()
 run(8)
 check(mask==original and writes()==atUnload,'stale callback after unload')
@@ -224,5 +276,5 @@ check((shown>=4 or original==visible) and (applied>=4 or original==filtered),
 if original~=visible and original~=filtered then
     check(restored>=5,'three zone restores, stop and unload')
 end
-print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d apply=%d restore=%d simulated=%ds'):format(
-    slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,applied,restored,clock/1000))
+print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d apply=%d restore=%d visual=%d simulated=%ds'):format(
+    slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,applied,restored,visualWrites,clock/1000))

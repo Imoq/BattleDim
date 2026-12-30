@@ -1,14 +1,36 @@
 # BattleDim testing notes
 
-## Field update · December 30, 2026
+## 0.3.0 · December 30, 2026
+
+We ran BattleDim on **12 Windower clients** in town and during Domain Invasion in Escha – Zi'Tah. We switched between two game windows during the fight and briefly left all 12 in the background. The transition logs matched the requested profiles. On departure, all 12 clients verified their original settings. After the warp, all 12 verified the background profile.
+
+These checks tell us which settings FFXI reported. They cannot tell us whether every effect appeared, how many models were on screen, or how much work the game avoided. The fight still felt slower with the crowd attacking. We changed XIris picture settings during the event and have no matching run with BattleDim disabled. **The performance impact is still unknown.**
+
+### Interpreting the visual settings
+
+`//bdim status` shows named shadow and footstep settings. Logs keep the native values.
+
+| Log field | FFXI setting | Front | Background |
+| --- | --- | ---: | ---: |
+| shadow | Shadows | 2 (High) | 1 (Off) |
+| models | Character Models Displayed | 50 | 25 |
+| clip | Clipping Plane | 25 | 0 |
+| steps | Footstep Effects | 0 (On) | 1 (Off) |
+| motion | Animation Frame Rate | 3 | 0 |
+
+Normal shadows use 0. We compared native ranges, saved settings and menu captures to infer the shadow mapping. The motion values are FFXI slider positions. They do not specify an FPS cap.
+
+The 030 recovery line stores the original Effects mask, its two derived targets and the five originals in the order above. Each client tracks its own last confirmed values during a switch. A focus change midway can leave a partial profile until the next eligible update. For a conflict, follow the [recovery instructions](README.md#recovery). Keep the version that created the journal available until recovery succeeds. A verified 021 journal from 0.2.1 through 0.2.3 can resume with its original Effects mask and the current visual settings.
+
+## Earlier versions
+
+### 0.2.2 and 0.2.3 · December 30, 2026
 
 We used 0.2.2 during two Odyssey runs with six participants at a time and 12 clients open. One background client later waited with an unsent command in the input line. No Effects editor was open. This prompted the change in 0.2.3.
 
 We loaded 0.2.3 on 12 clients in town. In a focused check, a draft left in chat allowed switching in both directions. Opening Config → Effects deferred a background change until focus returned. The next background transition verified after closing the editor. These checks cover the menu change. We have no controlled performance comparison for this version.
 
-## First day of testing · December 29, 2026
-
-**The visual behavior worked in our first field trial. We have yet to establish a resource saving.**
+### 0.2.1 and early prototypes · December 29, 2026
 
 We developed the prototype and ran the first tests on the same day. Early builds used a controlled spell test with one caster and one target in town. With the target window behind the caster and rendering up to 15 frames per second, the final Cure IV effect was visible in two casts before filtering, absent in the observed frames for four casts while filtered, and visible in two casts after restoration. This was a visual check. At one background frame per second, a short animation can fall entirely between frames.
 
@@ -31,7 +53,7 @@ The sessions differed in system load, combat and focus changes. Some characters 
 
 ## Local diagnostics
 
-Debug logging is enabled during the proof of concept. BattleDim appends events to `data/<server>-<id>-<name>.log`. The corresponding `.txt` file is a recovery journal. Both stay local to the addon. The addon has no upload feature. If the folder is synced by another application, that application's settings still apply.
+Local diagnostic logging is enabled by default. BattleDim appends events to `data/<server>-<id>-<name>.log`. The corresponding `.txt` file is a recovery journal. Both stay local to the addon. The addon has no upload feature. If the folder is synced by another application, that application's settings still apply.
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
 - `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. A foreground mask is `0x00000` or `0x20000`. A background mask is `0x1FFFE` or `0x3FFFE`.
@@ -41,33 +63,31 @@ Debug logging is enabled during the proof of concept. BattleDim appends events t
 
 ### Reading a wait
 
-In 0.2.3, look for 'effects', 'menu-unknown' or 'zone-or-login'. Ordinary chat and recognized unrelated menus no longer cause a wait. Use //bdim menus to log changes in menu state without collecting text. The older example below explains how to interpret 0.2.2 logs.
+`effects`, `misc` and `misc2` identify the three settings editors. `menu-unknown` indicates an open menu that could not be classified. `zone-or-login` means the character is in transition. A chat draft or a recognized ordinary menu alone does not block the change. Use `//bdim menus` to observe menu state for 30 seconds without recording chat text.
 
-### Historical example from 0.2.2
-
-The log pairs each observed wait with its end. This synthetic example shows a window that came back to the foreground while a menu was still open.
+For example, a player might return to the window while the Effects editor is still open.
 
 ```text
-WAIT target=BACKGROUND reason=menu
-WAIT_END target=BACKGROUND reason=menu elapsed_ms=2750 outcome=focus-returned
+WAIT target=BACKGROUND reason=effects
+WAIT_END target=BACKGROUND reason=effects elapsed_ms=2750 outcome=focus-returned
 ```
 
-Reasons distinguish menu, chat, both, unavailable input state (`unknown`) and zone or login state. They describe what Windower reported. They cannot identify a specific menu. A changed reason starts a new interval. Returning to the previous focus, stopping or leaving a zone closes the current interval. A crash may leave it open. Elapsed milliseconds run from the first blocked poll to the end observation. A `cleared` wait means the condition cleared. Look for a separate verified mask before treating the window as filtered. Logging runs on the existing checks without adding a per-frame poll.
+Elapsed time runs from the first blocked check to the end observation. A changed reason starts a new interval. Returning to the previous focus, stopping or leaving a zone closes the current interval. A crash may leave it open. After a `cleared` wait, look for a separate verification before treating the window as filtered.
 
 **Keep raw logs and recovery journals private.** File names include world, character ID and character name. The startup line also includes the character name. Logs append across sessions. When reporting an issue, copy only relevant lines, replace names with consistent aliases, omit paths and IDs, and describe the client build, focus sequence, menu/chat state and any zoning. Never upload your journal. Preserve it during upgrades.
 
-## What we will measure next
+## Measuring performance
 
-Over the next few days we will repeat tests and adjust the prototype as needed. To isolate filtering, use matching foreground settings, scene, client count, frame limits and background workload. Compare a baseline with effects visible against background filtering, alternating the order across repeats. Match the focus sequence and track open menus. Verify the applied masks before counting time as filtered.
+For a useful comparison, keep the scene, client count, foreground settings, frame limits, renderer and other workload as similar as possible. Alternate the order across repeats. Match the focus sequence and track open menus. Verify each client's actual settings before counting time under a profile.
 
-Compare per-client CPU, game update rates, long frames, GPU load and responsiveness. Report system activity separately. Keep missed transitions and restoration failures visible in the results. If the savings are repeatable and meaningful, we plan to explore an optional XIris implementation with separate validation on Windower and Ashita. The current addon forces foreground visibility. A future XIris option would need to honor the player's preferences and leave saved settings untouched.
+Compare per-client CPU, game update rates, long frames, GPU utilization and responsiveness. Report system activity separately. Include missed transitions and restoration failures. See [XIris issue #395](https://github.com/KraturLabs/XIris/issues/395) for the related discussion.
 
 ## Offline tests
 
 [Build instructions](README.md#build-and-install) cover the prerequisites. The build uses a separate output folder.
 
-- Native tests cover every one of the 262,144 possible 18-bit masks, focus and value conflicts, readback, and synthetic client layouts.
-- With a local Windower installation, a 32-bit host loads the built module through LuaCore and checks its exports and input validation. A simulated client then exercises the addon, including session ownership, interrupted writes, old journals, zone changes, manual edits, stop and unload.
-- Two rounds of 12 concurrent processes share an isolated test directory using synthetic identities and different starting masks. Each loads the real DLL, then exercises game-dependent operations against a test double.
+- Native tests cover every one of the 262,144 possible 18-bit masks, focus and value conflicts, readback, and synthetic client layouts. Visual tests cover every original value of the five options, incorrect keys and metadata, focus races, failed setters and exact restoration.
+- With a local Windower installation, a 32-bit host loads the built module through LuaCore and checks its exports and input validation. A simulated client then exercises the addon, including session ownership, interrupted writes, old and current journals, partial transitions, chat input, menu holds, zone changes, manual edits, stop and unload.
+- Two rounds of 12 concurrent processes share an isolated test directory using synthetic identities and different starting masks and visual settings. The two sets include matching targets, intermediate values and a 51-model original. Each loads the real DLL, then exercises game-dependent operations against a test double.
 
 The offline tests never start FFXI. They cannot validate a new client layout, guarantee recovery after a crash or measure performance in combat.

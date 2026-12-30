@@ -2,11 +2,11 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.2.3'
+_addon.version='0.3.0'
 _addon.commands={'bdim'}
 
--- DLL 0.2.3 adds a read-only menu classifier. Keep the 021 recovery format.
-local native_version='0.2.3'
+-- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
+local native_version='0.3.0'
 local root=windower.addon_path..'data/'
 local native,session
 -- Local opt-in. A startup belongs to a single login, never to a zone.
@@ -18,6 +18,103 @@ local function fmt(v) return type(v)=='number' and ('0x%05X'):format(v) or '?' e
 local function valid(v) return type(v)=='number' and v>=0 and v<=0x3ffff and v==math.floor(v) end
 local function visible(v) return v>=0x20000 and 0x20000 or 0 end
 local function dim(v) return 0x1fffe+visible(v) end
+-- The order is part of recovery format 030. No weather or XIris settings.
+-- Only AUTO controls these five native options. The DLL independently
+-- validates the allowed keys, ranges, profile targets and focus.
+local options={
+    {id=58,name='shadow', min=0,max=2, front=2,back=1},
+    {id=60,name='models', min=25,max=51,front=50,back=25},
+    {id=62,name='clip',   min=0,max=25,front=25,back=0},
+    {id=63,name='steps',  min=0,max=1, front=0,back=1},
+    {id=64,name='motion', min=0,max=3, front=3,back=0},
+}
+local function allowed(o,x)
+    return type(x)=='number' and x>=o.min and x<=o.max and x==math.floor(x)
+end
+local function describe(t,labels)
+    if not t then return '' end
+    local names={}
+    for n,o in ipairs(options) do
+        local v=t[n]
+        if labels and o.id==58 then v=({[0]='Normal','Off','High'})[v] end
+        if labels and o.id==63 then v=v==0 and 'On' or 'Off' end
+        names[n]=o.name..'='..v
+    end
+    return ' '..table.concat(names,' ')
+end
+local function read_view()
+    local t={}
+    for n,o in ipairs(options) do
+        local v,why=native.visual(o.id)
+        if not allowed(o,v) or why~='ready' then return nil,o.name..' '..tostring(why) end
+        t[n]=v
+    end
+    return t
+end
+local function snapshot(c,base)
+    local live,err=read_view()
+    if not live then return false,err end
+    c.view,c.current=base or {},live
+    for n,o in ipairs(options) do
+        local v=live[n]
+        if base and v~=base[n] and v~=o.front and v~=o.back then
+            return false,o.name..' changed to '..v..', original '..base[n]
+        end
+        c.view[n]=base and base[n] or v
+    end
+    return true
+end
+local function check_view(c,front)
+    if not c.view then return true,false end
+    local t,err=read_view()
+    if not t then return false,err end
+    local different=false
+    for n,o in ipairs(options) do
+        if t[n]~=c.current[n] then return false,o.name..' changed to '..t[n] end
+        if t[n]~=(front and o.front or o.back) then different=true end
+    end
+    return true,different
+end
+local function set_view(c,front)
+    local fn=front and native.front or native.back
+    for n,o in ipairs(options) do
+        local target=front and o.front or o.back
+        if c.current[n]~=target then
+            c.tryIndex,c.tryValue=n,target
+            local v,why,called=fn(o.id,c.view[n],c.current[n])
+            if v~=target then
+                if called==0 then
+                    c.tryIndex,c.tryValue=nil,nil
+                    if why=='focus-changed' then return false,'retry' end
+                end
+                return false,o.name..' '..tostring(why)
+            end
+            c.current[n],c.tryIndex,c.tryValue=v,nil,nil
+        end
+    end
+    return true
+end
+-- Best effort for every owned setting, including a partially applied
+-- switch. Keep the journal until all entries and Effects are restored.
+local function reset_view(c)
+    if not c.view then return true end
+    local problem
+    for n,o in ipairs(options) do
+        local base=c.view[n]
+        local v,err=native.visual(o.id)
+        if v~=base then
+            if allowed(o,v) and (v==c.current[n] or (n==c.tryIndex and v==c.tryValue)) then
+                v,err=native.reset(o.id,base,v)
+            end
+            if v~=base then
+                problem=problem or (o.name..' '..tostring(v or err)..', original '..base)
+            end
+        end
+        if v==base then c.current[n]=base end
+    end
+    c.tryIndex,c.tryValue=nil,nil
+    return not problem,problem
+end
 local function identity()
     local p=windower.ffxi.get_player()
     local i=windower.ffxi.get_info()
@@ -50,7 +147,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim023')
+    local ok,m=pcall(require,'_battledim030')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -78,8 +175,10 @@ end
 -- The baseline belongs to the auto session, never to a focus cycle.
 -- A single marker covers both temporary targets, even if FFXI exits
 -- between the native call and its readback. No file writes while steady.
-local function tag(c,v)
-    return 'pending 021 '..c.key..' '..v..' '..visible(v)..' '..dim(v)
+local function tag(c,v,view)
+    local tail=c.key..' '..v..' '..visible(v)..' '..dim(v)
+    if view then return 'pending 030 '..tail..' '..table.concat(view,' ') end
+    return 'pending 021 '..tail
 end
 local function mark(c,s)
     local f=io.open(c.note,'w')
@@ -89,6 +188,14 @@ local function mark(c,s)
     return ok and closed and read_note(c)==s
 end
 local function from_note(c,s)
+    local mask,a,b,d,e,f=(s or ''):match('^pending 030 %S+ (%d+) %d+ %d+ (%d+) (%d+) (%d+) (%d+) (%d+)$')
+    if mask then
+        local original=tonumber(mask)
+        local view={tonumber(a),tonumber(b),tonumber(d),tonumber(e),tonumber(f)}
+        for n,o in ipairs(options) do if not allowed(o,view[n]) then return end end
+        if valid(original) and s==tag(c,original,view) then return original,'030',view end
+        return
+    end
     local v=tonumber((s or ''):match('^pending 02[01] %S+ (%d+) '))
     if not valid(v) then return end
     if s==tag(c,v) then return v,'021' end
@@ -97,6 +204,7 @@ end
 local function restore(c,why)
     if not c.saved then return true end
     if not same(c) then return false,'cannot verify owner' end
+    local ok,problem=reset_view(c)
     local actual,err=native.probe()
     if not valid(actual) then return false,err or 'cannot read Effects' end
     if actual~=c.original and actual~=c.expected and actual~=c.attempt then
@@ -107,9 +215,10 @@ local function restore(c,why)
         if after~=c.original then return false,reason or 'restore readback' end
     end
     c.expected=c.original
+    if not ok then return false,problem end
     if read_note(c)~=c.saved or not mark(c,'clean') then return false,'check journal' end
     c.saved,c.attempt=nil,nil
-    record(c,'RESTORED '..fmt(c.original)..' verified ('..why..')')
+    record(c,'RESTORED '..fmt(c.original)..' verified ('..why..')'..describe(c.view))
     return true
 end
 -- Bound each observed deferral even if focus returns before any write.
@@ -121,14 +230,14 @@ local function end_wait(c,outcome,now)
     record(c,('WAIT_END target=%s reason=%s elapsed_ms=%.0f outcome=%s'):format(
         h.target,h.reason,(now or native.ms())-h.since,outcome))
 end
--- Never infer an Effects editor from chat. Windower's menu flag doesn't
--- identify the editor. Inspect the focused window only when a menu is up.
+-- Identify the three FFXI editors only when a menu is up. A text draft
+-- should never delay a transition.
 local function menu_reason(i)
     if i.menu_open==false then return end
     if i.menu_open==true then
         local state=native.menu()
         if state=='other' then return end
-        if state=='effects' then return 'effects' end
+        if state=='effects' or state=='misc' or state=='misc2' then return state end
     end
     return 'menu-unknown'
 end
@@ -172,7 +281,7 @@ local function release(c,why)
     if ok and done then return true end
     session=nil
     report(c,'PENDING - '..tostring(ok and err or 'restore exception')..
-        '. Check Effects. Use //bdim restore on this character in front.')
+        '. Check Effects and Misc. Use //bdim restore on this character in front.')
     return false
 end
 local function stop(why)
@@ -205,15 +314,19 @@ local function manual()
     end
     local s=read_note(c)
     if s=='clean' then report(c,'No pending recovery.');return end
-    local original,version=from_note(c,s)
+    local original,version,view=from_note(c,s)
     if not original then report(c,'BLOCKED - unknown journal. Check Effects manually.');return end
     if not load_native() then return end
     local v=native.probe()
     if not valid(v) then say('Cannot read Effects. No change.');return end
-    if menu_reason(i) then say('Close Effects or the unidentified menu before recovery.');return end
-    if v~=original and v~=dim(original) and (version~='021' or v~=visible(original)) then
+    if menu_reason(i) then say('Close Effects, Misc. or the unidentified menu before recovery.');return end
+    if v~=original and v~=dim(original) and (version=='020' or v~=visible(original)) then
         report(c,'BLOCKED - different setting '..fmt(v)..'. Saved original '..fmt(original)..
             '. Original On rows (1-18) = '..positions(original)..'.');return
+    end
+    if view then
+        local ok,err=snapshot(c,view)
+        if not ok then report(c,'BLOCKED - '..err..'. Original'..describe(view,true));return end
     end
     c.saved,c.original,c.expected=s,original,v
     if release(c,'manual recovery') then say('RESTORED '..fmt(original)..' verified. Idle.') end
@@ -238,20 +351,28 @@ local function inspect(mode,loginKey)
             elseif reason then state='WAITING ('..reason..')'
             else state='WAITING (focus)' end
         end
-        report(c,session.mode:upper()..' '..state..' '..fmt(v)..' original '..fmt(session.original))
+        local summary=session.mode:upper()..' '..state..' '..fmt(v)..' original '..fmt(session.original)
+        if session.view then
+            local live,whyView=read_view()
+            if not live then report(c,summary..' (unavailable '..whyView..')');return end
+            record(c,summary..describe(live))
+            say(summary..describe(live,true))
+        else report(c,summary) end
         return
     end
     local s=read_note(c)
     if s~='clean' then
-        local base,format=from_note(c,s)
+        local base,format,view=from_note(c,s)
         -- Continue only a fully verified journal for this identity. Keep
         -- the original on disk until normal verified restoration. There
         -- is no special startup setter, even if the old mask was saved.
-        if mode=='auto' and loginKey==c.key and format=='021' and base
+        if mode=='auto' and loginKey==c.key and (format=='021' or format=='030') and base
             and (v==base or v==visible(base) or v==dim(base)) and read_note(c)==s then
+            local ok,err=snapshot(c,view)
+            if not ok then report(c,'PENDING - '..err..'. Check //bdim restore.');return end
             c.saved,c.original,c.expected=s,base,v
             c.mode,c.zone=mode,i.zone
-            record(c,'RESUME verified journal original '..fmt(base)..' current '..fmt(v))
+            record(c,'RESUME verified journal original '..fmt(base)..' current '..fmt(v)..describe(c.view))
             return c
         end
         report(c,base and ('PENDING '..fmt(v)..' original '..fmt(base)..'. Bring forward and use //bdim restore.')
@@ -259,6 +380,10 @@ local function inspect(mode,loginKey)
     end
     if not mode then
         report(c,'READY '..fmt(v)..' ['..native.summary()..']. Idle. //bdim auto');return
+    end
+    if mode=='auto' then
+        local ok,err=snapshot(c)
+        if not ok then report(c,'BLOCKED - '..err..'. No change.');return end
     end
     c.mode,c.zone,c.original,c.expected=mode,i.zone,v,v
     return c
@@ -280,13 +405,15 @@ local function switch(c,front,state)
         return
     end
     local target=front and visible(c.original) or dim(c.original)
-    if target~=v then
-        if not c.saved then
-            local s=tag(c,c.original)
-            if read_note(c)~='clean' or not mark(c,s) then stop('check recovery journal');return end
+    local ok,needs=check_view(c,front)
+    if not ok then stop(needs);return end
+    if target~=v or needs then
+        local s=tag(c,c.original,c.view)
+        if read_note(c)~=(c.saved or 'clean') then stop('journal changed');return end
+        if c.saved~=s then
+            -- Includes promotion of a verified Effects-only journal after upgrading.
+            if not mark(c,s) then stop('check recovery journal');return end
             c.saved=s
-        elseif read_note(c)~=c.saved then
-            stop('journal changed');return
         end
         -- A slow disk write, a new window or a menu can invalidate the choice.
         local w,g,ch=native.focus()
@@ -294,6 +421,11 @@ local function switch(c,front,state)
         if w~=wanted or g~=wanted or ch~=0 or not eligible(c,same(c),front) then
             c.stable=nil;return
         end
+        -- A focus change between setters invalidates the previous profile.
+        -- The next tick uses per-field readbacks and finishes in either direction.
+        c.active=nil
+    end
+    if target~=v then
         local fn=front and native.show or native.apply
         c.attempt=target
         local after,reason,called=fn(c.original,c.expected)
@@ -306,9 +438,16 @@ local function switch(c,front,state)
         end
         c.expected,c.attempt=target,nil
     end
+    if needs then
+        local applied,whyView=set_view(c,front)
+        if not applied then
+            if whyView~='retry' then stop('switch '..whyView) end
+            c.stable=nil;return
+        end
+    end
     c.active,c.stable,c.last=state,nil,nil
     c.verify=native.ms()+2000
-    record(c,state..' verified '..fmt(target)..' original '..fmt(c.original)..(v==target and ' (unchanged)' or ''))
+    record(c,state..' verified '..fmt(target)..' original '..fmt(c.original)..describe(c.current)..(v==target and not needs and ' (unchanged)' or ''))
 end
 local function poll(c)
     if leaving then return end
@@ -333,7 +472,11 @@ local function poll(c)
             clear_cycle('zone poll')
             c.zone=i.zone
             settle=now+2000
-        elseif native.probe()~=c.expected then stop('setting changed') end
+        elseif native.probe()~=c.expected then stop('setting changed')
+        elseif c.view then
+            local checked,why=check_view(c,front)
+            if not checked then stop(why) end
+        end
         return
     end
     local info=windower.ffxi.get_info()
@@ -373,7 +516,9 @@ local function start(mode,loginKey)
     if not c then return end
     session=c
     local settings=mode=='auto' and (' front '..fmt(visible(c.original))..' back '..fmt(dim(c.original))) or ''
-    report(c,mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings..'. //bdim stop')
+    local ready=mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings
+    record(c,ready..describe(c.view)..'. //bdim stop')
+    say(ready..'. //bdim stop')
     schedule(c)
 end
 local function queue_login(name)
@@ -388,7 +533,7 @@ local function queue_login(name)
         if ok and c and usable(i) and (not name or name=='' or name==c.name) then
             if key==c.key and zone==i.zone then
                 boot=nil
-                record(c,'STARTUP 0.2.3 local - stable login')
+                record(c,'STARTUP 0.3.0 local - stable login')
                 local good=pcall(start,'auto',key)
                 if not good then
                     if session then stop('startup error') end

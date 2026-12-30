@@ -1,84 +1,91 @@
-# BattleDim · Work in progress
+# BattleDim
 
-> [!WARNING]
-> **Experimental Windower 4 proof of concept for Final Fantasy XI.** We started building BattleDim on December 29, 2026 and tested 0.2.1 in Sortie that same day. We will keep testing and adjusting it over the next few days. **CPU savings remain unproven.** This uses a native DLL inside the client. A crash or a settings save during an override can leave temporary filters in place. Read [Recovery](#recovery) before trying it.
+BattleDim switches Final Fantasy XI's graphics settings as you move between Windower windows. See spells, weapon skills and shadows in the window you're playing. Let the other clients use lighter settings until you switch back.
 
-When I switch between FFXI windows, I want to see the spell or weapon skill on the character I'm playing. I also want to know whether the other clients can spend less time processing effects I won't see. BattleDim changes FFXI's own **Config → Effects** filters as each window gains or loses focus. It runs independently of XIris and leaves frame limits alone.
+**0.3.0 · Windows · Windower 4 (x86)** · In testing. [Field notes and limitations](TESTING.md)
 
-**Current source · 0.2.3** keeps switching while you type or use ordinary menus. It waits while Config → Effects is focused or an open menu cannot be identified. Upgrading from 0.2.1 or 0.2.2 requires both the Lua file and the new x86 module. Preserve the data directory. See [field observations](TESTING.md).
+## How it works
 
-**Windows · Windower 4 x86 · one tested FFXI client build.** No Ashita support or XIris integration yet. See [field observations and the test plan](TESTING.md) and [XIris issue #395](https://github.com/KraturLabs/XIris/issues/395).
+Run `//bdim auto` to save the current character's preferences and start switching. Each client keeps its own originals, even if you normally hide effects on that character.
 
-## What changes
+| FFXI setting | Active window | Background windows |
+| --- | --- | --- |
+| Battle effects | Visible | Filtered |
+| Shadows | High | Off |
+| Character Models Displayed | 50 | 25 |
+| Clipping Plane | Maximum | Minimum |
+| Footstep Effects | On | Off |
+| Animation Frame Rate | Maximum | Minimum |
 
-By default, loading the addon leaves it idle. `//bdim auto` takes a snapshot of the current character's filters and starts watching that window for this session. An individual filter set to **On** hides the corresponding effects.
+**Stop with `//bdim stop` to restore your own settings.** A normal unload also attempts to restore them. Stop before editing preferences in the game.
 
-| Window state | All effects during battle | 16 individual filters | Screen shaking |
-| --- | --- | --- | --- |
-| In front | Off | Off, show effects | Original |
-| In the background | Off | On, hide effects | Original |
-| Stopped or unloaded normally | Original | Original | Original |
+- **Effects.** FFXI uses *On* to hide an effect. BattleDim keeps *All effects during battle* off and switches the 16 individual filters. It preserves *Screen shaking*. An animation that started while hidden may already be over when you switch back.
+- **Focus.** The active window gets its settings as soon as Windower and Windows agree on focus. Background filtering waits for roughly 750 ms of stable focus elsewhere. A busy client can take longer. The Effects, Misc. and Misc. 2 editors and unidentified open menus defer switching. Chat drafts and ordinary recognized menus are fine.
+- **Zone changes.** BattleDim tries to restore the originals on departure and resumes after arrival. Logout ends the session.
 
-Even if you usually hide effects, **auto shows them in front**. Stop auto before editing your preferences. Showing effects again applies to new actions. Animations that started while hidden may be missed.
-
-Windower and Windows must agree on focus. BattleDim waits for roughly 750 ms of stable background focus before filtering. Returning to the foreground has no intentional delay. The Effects editor, an unidentified menu, zoning and a busy client can delay either change. The addon attempts to restore the snapshot when leaving a zone and resumes after arrival. Logout ends the session.
+BattleDim leaves weather, textures, color and FPS limits alone. *Animation Frame Rate* is the game's animation slider. XIris is optional and controls its own rendering, including any extra draw distance. The two tools can run together.
 
 ## Build and install
 
-This is a source distribution. Use 64-bit Windows with PowerShell 5.1 or later, Visual Studio 2022 **Build Tools** in its default location, the MSVC x86/x64 C++ tools and a Windows 10 SDK. From the repository root, adjust the Windower path and run the following command.
+This repository distributes source. The native module supports the FFXI client build checked in [config146.hpp](src/config146.hpp). You'll need 64-bit Windows, PowerShell 5.1 or later, Visual Studio 2022 Build Tools in the default location, MSVC x86/x64 C++ tools and a Windows 10 SDK.
+
+From the repository root, adjust the Windower path and run
 
 ```powershell
 .\Build.ps1 -Windower 'C:\Windower4' -OutDir "$env:TEMP\BattleDim-build"
 ```
 
-The script builds the 32-bit module and runs [offline tests](TESTING.md#offline-tests). The Windower path must contain `plugins\LuaCore.dll`. Omitting `-Windower` builds the module and runs only the native tests. Nothing is installed automatically.
+The build runs [offline tests](TESTING.md#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
 
-1. Back up your current addon directory if upgrading. Stop and unload any running copy first. Keep its entire `data` directory.
-2. Create `Windower4\addons\BattleDim\` with writable `data\` and `libs\` subdirectories. Copy `BattleDim.lua` into the addon directory and the built `_battledim023.dll` into `libs\`. Keep the build and test output outside Windower.
-3. Note or screenshot your current **Config → Effects** settings. Start with one logged-in character in town, menus closed. Run `//lua load BattleDim` and look for **READY**. A nonzero mask is fine. If you see **BLOCKED** or **PENDING**, stop here and see [Recovery](#recovery).
-4. Run `//bdim auto`. Switch away for a few seconds and return. Check `//bdim status` and the [local diagnostic log](TESTING.md#local-diagnostics).
-5. Run `//bdim stop`, confirm your original settings, then `//lua unload BattleDim` when finished.
+1. If upgrading, stop and unload the old version on every client. Back up the addon and **keep its entire `data\` folder**. Resolve any pending recovery first.
+2. Under `Windower4\addons\BattleDim\`, put `BattleDim.lua` at the top level and the built `_battledim030.dll` in `libs\`. Create a writable `data\` folder if needed. Update the Lua and DLL together.
+3. Note your settings in **Config → Effects, Misc. and Misc. 2**. On a logged-in character, close those menus and run `//lua load BattleDim`. Check for `READY`. A nonzero mask is normal. If you see `BLOCKED` or `PENDING`, see [Recovery](#recovery).
+4. Run `//bdim auto`. Switch away for a few seconds and return. Check `//bdim status`, then try `//bdim stop` and confirm the original settings.
 
-### Optional automatic start
+### Multiple clients
 
-To opt in, create a local 'data/autostart.txt' with the single word 'auto' on its first line, then load the addon through Windower. Once login is stable, BattleDim starts auto on that client. A reload while logged in also checks this file. Remove the file to opt out of future starts. Stop the current session separately. A matching 0.2.1-style journal can resume after login if the character and current mask match. A mismatch requires manual recovery.
-
-### Commands
-
-| Command | Purpose |
-| --- | --- |
-| `//bdim status` | Check the current state, mask and any pending recovery. |
-| `//bdim auto` | Enable automatic switching. Repeating it reports status. |
-| `//bdim stop` | Stop and attempt to restore the original settings. |
-| `//bdim restore` | Recover a pending snapshot on the same character. Stops an active session first. |
-| `//bdim menus` | Log menu class and menu/chat flags for 30 seconds. Repeat to stop. Chat text is never recorded. |
-| `//bdim focus` | Observe one focus cycle while idle without changing filters. |
-| `//bdim test` | While idle, filter one background cycle and restore the original settings on return. |
-
-For multiple clients, Windower's **Send** addon is optional. `@all` reaches every local client receiving Send, including characters outside your party. Run one command at a time. Check each window's own status after loading and after stopping.
+With Windower's Send addon, run these lines separately. `@all` includes every local client receiving Send, even outside the party. Each window reports its own status.
 
 ```text
 //send @all lua load BattleDim
 //send @all bdim auto
 //send @all bdim status
-//send @all bdim stop
-//send @all lua unload BattleDim
 ```
+
+Use `//send @all bdim stop` to restore the originals across those windows. To unload afterward, use `//send @all lua unload BattleDim`.
+
+### Automatic start
+
+By default the addon loads idle. For automatic switching at login, add `lua load BattleDim` to Windower's `scripts\init.txt` and put `auto` on the first line of `BattleDim\data\autostart.txt`. The addon waits for a stable login, including when reloaded in game. Remove the text file to disable future automatic starts. Stop the current session separately.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `//bdim auto` | Start automatic switching. Repeating the command reports status. |
+| `//bdim status` | Show the current state, Effects mask and active visual settings. |
+| `//bdim stop` | Stop switching and restore the snapshot. |
+| `//bdim restore` | Recover a pending snapshot for this character. If active, stop first. |
+| `//bdim menus` | Log menu classes and menu/chat flags for 30 seconds. Repeat to stop. |
+| `//bdim focus` | While idle, observe one focus cycle without changing settings. |
+| `//bdim test` | While idle, filter only battle effects for one background cycle and restore on return. |
 
 ## Recovery
 
-Before the first temporary change, BattleDim writes and checks a recovery journal for that character. A journal marked `pending` is normal while auto is active. An in-game **PENDING** warning means restoration needs attention.
+The DLL runs inside the game. A crash or a settings save during an override can leave temporary values in place. Before its first change BattleDim writes a recovery journal for that character. A `pending` entry on disk is normal while switching is active. A **PENDING** warning in chat means recovery needs attention.
 
-- Keep `data\` intact. On the same character, return to the foreground after zoning, close menus, load the addon if needed and run `//bdim status`. If pending, run `//bdim restore`. Check both status and **Config → Effects**.
-- If another tool or a player changed the filters, BattleDim can refuse to overwrite them. To recover the original manually when shown **Original On rows**, count rows 1–18 from the top, starting with **All effects during battle** and ending with **Screen shaking**. Turn on only the listed rows, close the menu and repeat `//bdim restore` to verify.
-- **BLOCKED** can indicate a missing or mismatched DLL, an unreadable journal or a game update. The native module checks the client build, layout and configuration entry 146. An unfamiliar build can produce `other-build`. Leave the checks in place. If recovery cannot be verified, use your saved settings as a reference and report the error without posting identifying files.
+1. Keep `data\` intact. Return to the same character in front after zoning, close the settings menus and run `//bdim status`. If pending, use `//bdim restore` and check all three menus.
+2. If an outside change prevents restoration, use your saved preferences or the original values in the [local log](TESTING.md#local-diagnostics). *Original On rows* counts from 1 (*All effects during battle*) through 18 (*Screen shaking*). Enable only the listed rows, close the menu and retry restoration.
+3. A **BLOCKED** message can mean a missing or mismatched module, an unreadable journal or an unsupported game build. Check the Lua and DLL versions. Leave the build checks in place. Before downgrading, restore with the current version.
+
+Logs and recovery files contain character identifiers. Keep them private. [Testing notes](TESTING.md) explain how to report a problem and what we have measured so far.
 
 ## Credits and license
 
 Imoq designed the use case and ran the multibox field tests. Teo (ChatGPT) developed the Lua addon, C++ helper and offline tests with Imoq and helped analyze the logs. SkyDive assisted with controlled visual and focus tests.
 
-- The C++ configuration interface, entry layout and lookup patterns were adapted from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/config.lua), copyright © 2025 Ashita Development Team. See also the [filter documentation](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L288-L310).
-- The menu reader follows [XIris](https://github.com/KraturLabs/XIris) by KraturLabs and uses the Effects window identifier documented by [RaraProjects/metrics](https://github.com/RaraProjects/metrics).
+- The C++ configuration interface, entry layout and lookup patterns were adapted from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/config.lua), copyright © 2025 Ashita Development Team. See also the [visual settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L80-L86) and [filter documentation](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L288-L310).
+- The menu reader follows [XIris](https://github.com/KraturLabs/XIris) by KraturLabs and uses window identifiers from [RaraProjects/metrics](https://github.com/RaraProjects/metrics/blob/3c36097be9cd9567f939418f48cc7a169eee040d/windows/menu.lua#L26-L30).
 - [XI:HQ](https://github.com/NaturalGhast/xihq/blob/a82e04c6e807eef981c17fab0e5d5e60fc3369ab/addon/xihq/modules/ui/gameconfig.lua) provided another example of accessing FFXI configuration. [FrameTamer by AlgarDude](https://github.com/AlgarDude/FrameTamer/blob/main/src/windower.cpp) served as a reference for loading an x86 module with LuaCore.
 
 [GPL-3.0-or-later](LICENSE), without warranty. This repository includes no FFXI, Windower, XIris or Ashita binaries.

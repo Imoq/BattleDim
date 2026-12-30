@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "menu.hpp"
+#include "visual.hpp"
 #include <cstdio>
 extern "C" {
 struct lua_State;
@@ -16,7 +17,7 @@ void lua_pushstring(lua_State*,const char*);
 }
 namespace {
 effects::Api api{};
-bool maskArg(lua_State* L,int idx,int& out){
+bool numberArg(lua_State* L,int idx,int& out){
     const double x=lua_type(L,idx)==3?lua_tonumber(L,idx):-1.0;
     if (!(x>=0 && x<=effects::maxMask) || x!=static_cast<int>(x)) return false;
     out=static_cast<int>(x);
@@ -26,8 +27,8 @@ template<effects::Mode M> int call(lua_State* L){
     int v=-1; bool called=false;
     int original=0,expected=0;
     if constexpr (M!=effects::Mode::probe) {
-        const bool valid=maskArg(L,1,original);
-        if (!valid || !maskArg(L,2,expected)) {
+        const bool valid=numberArg(L,1,original);
+        if (!valid || !numberArg(L,2,expected)) {
             lua_pushnil(L); lua_pushstring(L,valid?"invalid-expected":"invalid-original");
             lua_pushinteger(L,0); return 3;
         }
@@ -38,6 +39,23 @@ template<effects::Mode M> int call(lua_State* L){
     lua_pushinteger(L,v);
     lua_pushstring(L,api.set?"ready":"read-only");
     return 2;
+}
+template<effects::Mode M> int visualCall(lua_State* L) {
+    int key=0,value=-1,original=0,expected=0;
+    bool called=false;
+    const char* err=nullptr;
+    if (!numberArg(L,1,key) || !visual::lookup(key)) err="invalid-id";
+    else if constexpr (M!=effects::Mode::probe) {
+        if (!numberArg(L,2,original)) err="invalid-original";
+        else if (!numberArg(L,3,expected)) err="invalid-expected";
+    }
+    if (!err) err=visual::guarded(api,M,key,value,original,expected,called);
+    if (err) {
+        lua_pushnil(L); lua_pushstring(L,err);
+        if constexpr (M==effects::Mode::probe) return 2;
+        else { lua_pushinteger(L,called?1:0); return 3; }
+    }
+    lua_pushinteger(L,value); lua_pushstring(L,"ready"); return 2;
 }
 // No window titles, handles or process IDs are exposed or logged.
 // "changed" invalidates a sequence even when the next window is also external.
@@ -71,12 +89,14 @@ int diagnostics(lua_State* L){
 }
 int clock_ms(lua_State* L){lua_pushnumber(L,static_cast<double>(GetTickCount64()));return 1;}
 }
-extern "C" int __cdecl luaopen__battledim023(lua_State* L){
-    lua_createtable(L,0,9);
+extern "C" int __cdecl luaopen__battledim030(lua_State* L){
+    lua_createtable(L,0,13);
     auto bind=[L](const char* k,Callback f){lua_pushcclosure(L,f,0);lua_setfield(L,-2,k);};
     bind("menu",menuState); bind("probe",call<effects::Mode::probe>); bind("apply",call<effects::Mode::apply>);
     bind("show",call<effects::Mode::show>);
     bind("restore",call<effects::Mode::restore>);bind("ms",clock_ms);bind("summary",diagnostics);bind("focus",focus);
-    lua_pushstring(L,"0.2.3");lua_setfield(L,-2,"version");
+    bind("visual",visualCall<effects::Mode::probe>); bind("front",visualCall<effects::Mode::show>);
+    bind("back",visualCall<effects::Mode::apply>); bind("reset",visualCall<effects::Mode::restore>);
+    lua_pushstring(L,"0.3.0");lua_setfield(L,-2,"version");
     return 1;
 }
