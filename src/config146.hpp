@@ -13,6 +13,10 @@
 
 namespace effects {
 constexpr int id = 146, allCategories = 0x1fffe, camera = 0x20000, maxMask = 0x3ffff;
+// Filter party/non-party actions aimed at monsters or other players.
+// Preserve actions by the local player, by monsters, or aimed at the local player.
+constexpr int otherActions = 0x01c00 | 0x1c000;
+constexpr int partial(int original) { return (original & camera) | otherActions; }
 constexpr int dim(int original) { return (original & camera) | allCategories; }
 static_assert(sizeof(void*) == 4, "Requires Windower x86");
 struct Entry {
@@ -134,10 +138,10 @@ inline Focus whichWindow() {
 }
 // Low quality in front still requires real foreground focus. Keep its
 // operations distinct from the per-window background operations.
-enum class Mode { probe, apply, show, restore, hide, medium, low };
+enum class Mode { probe, apply, show, restore, hide, partial, medium, low };
 constexpr Focus requiredFocus(Mode op) {
     if (op==Mode::apply) return Focus::back;
-    if (op==Mode::show || op==Mode::hide || op==Mode::medium || op==Mode::low) return Focus::front;
+    if (op==Mode::show || op==Mode::hide || op==Mode::partial || op==Mode::medium || op==Mode::low) return Focus::front;
     return Focus::unknown;
 }
 constexpr int visible(int original) { return original & camera; }
@@ -145,17 +149,19 @@ constexpr int visible(int original) { return original & camera; }
 // writable. The previous mask is checked again immediately before any write.
 inline const char* action(Api& api,Mode op,int& value,Focus focus,int original,int expected,bool* called=nullptr) {
     if (called) *called=false;
-    if (op!=Mode::probe && op!=Mode::show && op!=Mode::hide &&
+    if (op!=Mode::probe && op!=Mode::show && op!=Mode::hide && op!=Mode::partial &&
         op!=Mode::apply && op!=Mode::restore) return "invalid-operation";
     auto error=read(api,value);
     if (error || op==Mode::probe) return error;
     if (!api.set) return "no-verified-setter";
     if (original<0 || original>maxMask) return "invalid-original";
-    if (expected!=original && expected!=dim(original) && expected!=visible(original)) return "invalid-expected";
+    if (expected!=original && expected!=dim(original) && expected!=visible(original) &&
+        expected!=partial(original)) return "invalid-expected";
     if (op!=Mode::restore && focus!=requiredFocus(op)) return "focus-changed";
     if (op==Mode::restore && value==original) return nullptr;
     if (value!=expected) return "value-conflict";
-    const int wanted=op==Mode::restore ? original : op==Mode::show ? visible(original) : dim(original);
+    const int wanted=op==Mode::restore ? original : op==Mode::show ? visible(original) :
+                     op==Mode::partial ? partial(original) : dim(original);
     if (value==wanted) return nullptr;
     if (called) *called=true;
     const int ret=api.set(id,wanted);

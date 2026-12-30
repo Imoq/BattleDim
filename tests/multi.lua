@@ -4,16 +4,16 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim040')
+local real=require('_battledim041')
 local result,reason=real.probe()
-assert(real.version=='0.4.0' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.4.1' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
-for _,name in ipairs({'visual','front','back','reset','medium','low','hide'}) do assert(type(real[name])=='function',name) end
+for _,name in ipairs({'visual','front','back','reset','medium','low','hide','partial'}) do assert(type(real[name])=='function',name) end
 assert(type(real.ms())=='number' and type(real.focus())=='string')
 local names={}
 for n=1,12 do names[n]='Player'..string.char(64+n) end
-local masks={0,0x1fffe,0x3ffff,0x20000,1,0x1ffff,0x01010,0x20001,
-             0x15554,0x2aaaa,0x3fffe,0x23c0e}
+local masks={0,0x1fffe,0x3ffff,0x20000,1,0x1ffff,0x1dc00,0x20001,
+             0x15554,0x3dc00,0x3fffe,0x23c0e}
 local mixed=os.getenv('BD_MIXED_MASKS')=='1'
 if mixed then
     for n=1,#names do
@@ -24,6 +24,8 @@ local slot=assert(tonumber(os.getenv('BD_SLOT')),'expected BD_SLOT=1..12')
 local original=assert(masks[slot],'invalid slot')
 local visible=original>=0x20000 and 0x20000 or 0
 local filtered=0x1fffe+visible
+-- Party and non-party PC actions targeting monsters or other PCs.
+local partial=visible+0x0400+0x0800+0x1000+0x4000+0x8000+0x10000
 local p={name=names[slot],id=50000+slot,status=0}
 local i={logged_in=true,zone=247,server=6,menu_open=false,chat_open=false,zoning=false}
 -- Slot 3 requires a real foreground change in both datasets on initial arm.
@@ -31,15 +33,17 @@ local clock,owner,lastOwner=0,3,nil
 local mask,applied,shown,restored,failed=original,0,0,0,nil
 -- Independent expected values. Include complete preset matches as well as
 -- mixed and intermediate values that must survive every zone and restart.
-local high={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3}
-local medium={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3}
-local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
-local initialProfile=slot==1 and high or slot==2 and low or {
+local high={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3,[200]=1}
+local medium={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3,[200]=0}
+local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0}
+local masksByProfile={[high]=visible,[medium]=partial,[low]=filtered}
+local initialProfile=slot==1 and high or slot==2 and low or slot==7 and medium or {
     [58]=slot%3,[60]=slot==12 and 51 or 25+slot,[62]=(slot*7)%26,
-    [63]=slot%2,[64]=slot%4}
+    [63]=slot%2,[64]=slot%4,[200]=math.floor(slot/2)%2}
 local baseVisual,current,visualWrites={},{},0
 for id,v in pairs(initialProfile) do baseVisual[id],current[id]=v,v end
-local function writes() return applied+shown+restored+visualWrites end
+local partialWrites=0
+local function writes() return applied+shown+partialWrites+restored+visualWrites end
 local events,queue,lastMessage={},{},'(no message)'
 local function front() return slot==owner end
 local function check(ok,phase)
@@ -51,7 +55,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.4.0',ms=function() return clock end}
+local m={version='0.4.1',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -66,12 +70,13 @@ local function set(base,expected,target,kind)
     if base~=original then return fail(kind..' wrong character or temporary baseline') end
     if expected~=mask then return fail(kind..' unexpected previous mask') end
     if kind~='restore' then
-        if front()~=(kind=='show' or kind=='hide') or (i.menu_open and menu~='other') or i.zoning then
+        if front()~=(kind=='show' or kind=='hide' or kind=='partial') or (i.menu_open and menu~='other') or i.zoning then
             return fail('unsafe '..kind)
         end
     end
     if mask~=target then
         if kind=='show' then shown=shown+1
+        elseif kind=='partial' then partialWrites=partialWrites+1
         elseif kind=='apply' or kind=='hide' then applied=applied+1
         else restored=restored+1 end
         mask=target
@@ -81,6 +86,7 @@ end
 function m.apply(base,expected) return set(base,expected,filtered,'apply') end
 function m.hide(base,expected) return set(base,expected,filtered,'hide') end
 function m.show(base,expected) return set(base,expected,visible,'show') end
+function m.partial(base,expected) return set(base,expected,partial,'partial') end
 function m.restore(base,expected) return set(base,expected,original,'restore') end
 function m.visual(id)
     if current[id]==nil then return fail('unexpected setting '..tostring(id)) end
@@ -102,7 +108,7 @@ function m.medium(id,base,expected) return setVisual(id,base,expected,medium,tru
 function m.low(id,base,expected) return setVisual(id,base,expected,low,true) end
 function m.back(id,base,expected) return setVisual(id,base,expected,low,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
-package.loaded._battledim040=m
+package.loaded._battledim041=m
 local sent={}
 _addon={}
 windower={addon_path='./',has_focus=front,
@@ -140,7 +146,7 @@ local function profileIs(target,label)
 end
 local function steady(label,quality)
     local target=front() and (quality or high) or low
-    check(mask==(target==low and filtered or visible),label)
+    check(mask==masksByProfile[target],label)
     profileIs(target,label)
 end
 -- All workers replay the same ordered broadcasts. Exactly one worker
@@ -149,7 +155,7 @@ local function broadcast(level,profile)
     local wire='BattleDim:1:'..level
     local sentBefore,was=#sent,writes()
     local target=front() and profile or low
-    local changes=mask==(target==low and filtered or visible) and 0 or 1
+    local changes=mask==masksByProfile[target] and 0 or 1
     for id,v in pairs(target) do if current[id]~=v then changes=changes+1 end end
     if front() then emit('addon command',level)
     else emit('ipc message',wire) end
@@ -188,8 +194,16 @@ local function barrier(path,want)
     error(p.name..' timed out waiting for '..path)
 end
 
+local key=i.server..'-'..p.id..'-'..p.name
+local function checkJournal()
+    local f=assert(io.open('data/'..key..'.txt','r'))
+    local line=f:read('*l')
+    f:close()
+    local expected=table.concat({'pending 041',key,original,visible,filtered,baseVisual[58],baseVisual[60],
+        baseVisual[62],baseVisual[63],baseVisual[64],baseVisual[200]},' ')
+    check(line==expected,'profile switches lost the original snapshot')
+end
 if mixed then
-    local key=i.server..'-'..p.id..'-'..p.name
     local f=assert(io.open('data/'..key..'.txt','w'))
     assert(f:write(('pending 021 %s %d %d %d\n'):format(key,original,visible,filtered)))
     f:close()
@@ -248,13 +262,14 @@ for round=1,4 do
         i.menu_open,i.chat_open=false,false
         run(8)
         steady('combat rotation '..round..'/'..k)
-        -- Each switch between presets changes all five fields. The mask
+        -- High and background differ in all six visual settings. The mask
         -- changes once as well. Other clients keep their background profile.
-        check(writes()-before==((previous or front()) and 6 or 0),'redundant rotation writes')
+        check(writes()-before==((previous or front()) and 7 or 0),'redundant rotation writes')
     end
 end
 -- Every client sends while focused and later becomes a recipient. Rotate
 -- through the entire cohort with unchanged focus during each level change.
+checkJournal()
 local beforeInvalid=writes()
 for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
                      'BattleDim:1:stop','BattleDim:1:unknown','low'}) do
@@ -279,10 +294,16 @@ for k=1,#names do
     selectWindow(owner==1 and #names or owner-1)
     run(4)
     steady('high followed focus')
+    -- The reverse cycle covers all six directed foreground transitions.
+    broadcast('low',low)
+    broadcast('medium',medium)
+    broadcast('high',high)
 end
+checkJournal()
 table.sort(sent)
-check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:low,BattleDim:1:medium',
-      'each worker must originate each profile once')
+check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:high,BattleDim:1:low,BattleDim:1:low,BattleDim:1:medium,BattleDim:1:medium',
+      'each worker must originate each profile twice')
+check(partialWrites>=2,'partial masks not exercised')
 p.status=0
 emit('status change',0,1)
 run(4)
@@ -324,6 +345,7 @@ emit('addon command','auto')
 run(8)
 steady('arm before unload')
 broadcast('medium',medium)
+if writes()>manualStop then checkJournal() end
 emit('unload')
 baseline('unload restore')
 local atUnload=writes()
@@ -335,5 +357,5 @@ check((shown>=4 or original==visible) and (applied>=4 or original==filtered),
 if original~=visible and original~=filtered then
     check(restored>=5,'three zone restores, stop and unload')
 end
-print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d apply=%d restore=%d visual=%d simulated=%ds'):format(
-    slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,applied,restored,visualWrites,clock/1000))
+print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d simulated=%ds'):format(
+    slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,partialWrites,applied,restored,visualWrites,clock/1000))

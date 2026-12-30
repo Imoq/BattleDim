@@ -19,6 +19,7 @@ inline constexpr Setting settings[] = {
     {62,  0, 25, 25, 25, 13,  0}, // Clipping Plane
     {63,  0,  1,  0,  0,  0,  1}, // Footstep Effects (On = 0)
     {64,  0,  3,  3,  3,  3,  0}, // Animation Frame Rate
+    {200, 0,  1,  1,  1,  0,  0}, // /localsettings blureffect
 };
 inline const Setting* lookup(int key) {
     for (const auto& item:settings) if (item.key==key) return &item;

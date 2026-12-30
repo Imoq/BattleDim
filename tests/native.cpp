@@ -50,10 +50,10 @@ void test() {
     };
     const visual::Setting cases[]={
         {58,0,2,0,2,0,1},{60,25,51,50,50,38,25},{62,0,25,25,25,13,0},
-        {63,0,1,0,0,0,1},{64,0,3,3,3,3,0}
+        {63,0,1,0,0,0,1},{64,0,3,3,3,3,0},{200,0,1,1,1,0,0}
     };
     using F=Focus;
-    for (int key:{-1,0,57,59,61,65,146,999}) {
+    for (int key:{-1,0,57,59,61,65,146,199,201,999}) {
         requested=key;
         assert(run(Mode::probe,F::unknown,0,0));
         assert(run(Mode::apply,F::back,0,0));
@@ -62,7 +62,7 @@ void test() {
     }
     for (const auto& s:cases) {
         requested=s.key;
-        for (auto invalid:{Mode::hide,static_cast<Mode>(99)}) {
+        for (auto invalid:{Mode::hide,Mode::partial,static_cast<Mode>(99)}) {
             const char* error=run(invalid,F::front,s.front,s.front);
             assert(error && !std::strcmp(error,"invalid-operation") && !called);
         }
@@ -119,7 +119,7 @@ void test() {
         owner=&entry;
         assert(!writes);
         for (Mode op:{Mode::apply,Mode::low,Mode::medium}) {
-            const int previous=op==Mode::medium ? s.back : s.front;
+            const int previous=op==Mode::medium && s.medium!=s.back ? s.back : s.front;
             for (auto outcome:{Result::reject,Result::stale,Result::missing}) {
                 result=outcome;
                 entry.value=previous;
@@ -141,7 +141,7 @@ void test() {
     assert(run(Mode::low,F::front,50,38) && !called);
     assert(run(Mode::medium,F::front,50,39) && !called);
     assert(entry.value==39 && !writes);
-    std::puts("PASS visuals - all original values, all quality transitions, focus, conflicts, exact restore, metadata and readback");
+    std::puts("PASS visuals - including blur, all original values, all quality transitions, focus, conflicts, exact restore, metadata and readback");
 }
 }
 void testMenu(){
@@ -201,14 +201,20 @@ int main() {
     }
     assert(run(Mode::hide,0,0,F::back) && run(Mode::hide,0,0,F::unknown) && !calls);
     assert(run(Mode::hide,-1,0,F::front) && run(Mode::hide,0,42,F::front) && !calls);
+    assert(run(Mode::partial,0,0,F::back) && run(Mode::partial,0,0,F::unknown) && !calls);
+    assert(run(Mode::partial,-1,0,F::front) && run(Mode::partial,0,42,F::front) && !calls);
+    assert(run(Mode::partial,0,0x3dc00,F::front) && !calls);
     bool called=false;
     ignore=true;
     const char* rejected=action(api,Mode::hide,value,F::front,0,0,&called);
     assert(rejected && !std::strcmp(rejected,"setter-failed") && called && calls==1 && value==0);
+    rejected=action(api,Mode::partial,value,F::front,0,0,&called);
+    assert(rejected && !std::strcmp(rejected,"setter-failed") && called && calls==2 && value==0);
     ignore=false;
     for (int i=0;i<=maxMask;++i) {
         const int fg=i>=0x20000?0x20000:0;
         const int bg=fg+0x1fffe;
+        const int mid=fg+0x1dc00;
         const unsigned toFront=i==fg?0:1, toBack=i==bg?0:1;
         calls=0; v.value=i;
         assert(run(Mode::show,i,i,F::back)&&run(Mode::show,i,i,F::unknown));
@@ -216,6 +222,22 @@ int main() {
         const int alien=i==fg+3?fg+5:fg+3;
         assert(run(Mode::show,i,alien,F::front)&&run(Mode::apply,i,alien));
         assert(calls==0 && v.value==i);
+        // Medium preserves the original shake flag, works in either
+        // direction with each other profile, and restores the first baseline.
+        assert(!run(Mode::partial,i,i,F::front) && value==mid && calls==(i==mid?0u:1u));
+        calls=0;
+        assert(!run(Mode::partial,i,mid,F::front) && !calls);
+        assert(!run(Mode::show,i,mid,F::front) && value==fg);
+        assert(!run(Mode::partial,i,fg,F::front) && value==mid);
+        assert(!run(Mode::apply,i,mid,F::back) && value==bg);
+        assert(!run(Mode::partial,i,bg,F::front) && value==mid);
+        assert(!run(Mode::hide,i,mid,F::front) && value==bg);
+        assert(!run(Mode::partial,i,bg,F::front) && value==mid && calls==6);
+        v.value=alien;
+        assert(run(Mode::restore,i,mid) && run(Mode::partial,i,mid,F::front) && calls==6);
+        v.value=mid;
+        assert(!run(Mode::restore,i,mid,F::unknown) && value==i && calls==(i==mid?6u:7u));
+        calls=0;
         // Activate in front. Two direct transitions. Stop in front.
         assert(!run(Mode::show,i,i,F::front) && value==fg && calls==toFront);
         assert(!run(Mode::show,i,fg,F::front) && calls==toFront);
@@ -287,5 +309,5 @@ int main() {
     code.resize(size-1);check("other-layout");
     code.clear();put(code,I);put(code,S,1);check("get-missing");
     assert(c.reads==0&&c.writes==1&&c.metadata==1&&!c.pairs);
-    std::puts("PASS native - 262144 foreground/low/background round trips, conflicts, exact G2 S1 I1 P2 layout and ambiguous/foreign rejections");
+    std::puts("PASS native - 262144 high/partial/low/background round trips, conflicts, exact G2 S1 I1 P2 layout and ambiguous/foreign rejections");
 }

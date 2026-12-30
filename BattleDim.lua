@@ -2,11 +2,11 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.4.0'
+_addon.version='0.4.1'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
-local native_version='0.4.0'
+local native_version='0.4.1'
 local root=windower.addon_path..'data/'
 local native,session
 -- Local opt-in. A startup belongs to a single login, never to a zone.
@@ -18,8 +18,11 @@ local function fmt(v) return type(v)=='number' and ('0x%05X'):format(v) or '?' e
 local function valid(v) return type(v)=='number' and v>=0 and v<=0x3ffff and v==math.floor(v) end
 local function visible(v) return v>=0x20000 and 0x20000 or 0 end
 local function dim(v) return 0x1fffe+visible(v) end
--- The order is part of recovery format 030. No weather or XIris settings.
--- Only AUTO controls these five native options. The DLL independently
+-- Filter other players -> monsters or other players. Keep every action
+-- from the local player and monsters, and anything aimed at the local player.
+local function partial(v) return 0x1dc00+visible(v) end
+-- Format 041 appends the original aura setting to the five 030 values.
+-- Only AUTO controls these six native options. The DLL independently
 -- validates the allowed keys, ranges, profile targets and focus.
 local options={
     {id=58,name='shadow', min=0,max=2, front=2,medium=0,back=1},
@@ -27,6 +30,7 @@ local options={
     {id=62,name='clip',   min=0,max=25,front=25,medium=13,back=0},
     {id=63,name='steps',  min=0,max=1, front=0,medium=0,back=1},
     {id=64,name='motion', min=0,max=3, front=3,medium=3,back=0},
+    {id=200,name='blur',  min=0,max=1, front=1,medium=0,back=0},
 }
 local function allowed(o,x)
     return type(x)=='number' and x>=o.min and x<=o.max and x==math.floor(x)
@@ -36,8 +40,10 @@ local function describe(t,labels)
     local names={}
     for n,o in ipairs(options) do
         local v=t[n]
+        if v==nil then break end -- error report for a legacy snapshot
         if labels and o.id==58 then v=({[0]='Normal','Off','High'})[v] end
         if labels and o.id==63 then v=v==0 and 'On' or 'Off' end
+        if labels and o.id==200 then v=v==1 and 'On' or 'Off' end
         names[n]=o.name..'='..v
     end
     return ' '..table.concat(names,' ')
@@ -54,10 +60,11 @@ end
 local function snapshot(c,base)
     local live,err=read_view()
     if not live then return false,err end
-    c.view,c.current=base or {},live
+    -- A 030 journal did not own blur. Take the current value in that case.
+    c.view,c.current={},live
     for n,o in ipairs(options) do
         local v=live[n]
-        if base and v~=base[n] and v~=o.front and v~=o.medium and v~=o.back then
+        if base and base[n]~=nil and v~=base[n] and v~=o.front and v~=o.medium and v~=o.back then
             return false,o.name..' changed to '..v..', original '..base[n]
         end
         c.view[n]=base and base[n] or v
@@ -69,7 +76,8 @@ local function view_target(o,front,quality)
     return quality=='medium' and o.medium or o.front
 end
 local function effect_target(c,front)
-    return front and c.quality~='low' and visible(c.original) or dim(c.original)
+    if not front or c.quality=='low' then return dim(c.original) end
+    return c.quality=='medium' and partial(c.original) or visible(c.original)
 end
 local function level_label(c)
     return c.quality and ' level='..c.quality or ''
@@ -158,7 +166,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim040')
+    local ok,m=pcall(require,'_battledim041')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -184,11 +192,11 @@ local function read_note(c)
     return (s:gsub('[\r\n]+$',''))
 end
 -- The baseline belongs to the auto session, never to a focus cycle.
--- A single marker covers both temporary targets, even if FFXI exits
+-- A single marker covers all temporary targets, even if FFXI exits
 -- between the native call and its readback. No file writes while steady.
-local function tag(c,v,view)
+local function tag(c,v,view,version)
     local tail=c.key..' '..v..' '..visible(v)..' '..dim(v)
-    if view then return 'pending 030 '..tail..' '..table.concat(view,' ') end
+    if view then return 'pending '..(version or '041')..' '..tail..' '..table.concat(view,' ') end
     return 'pending 021 '..tail
 end
 local function mark(c,s)
@@ -199,18 +207,30 @@ local function mark(c,s)
     return ok and closed and read_note(c)==s
 end
 local function from_note(c,s)
-    local mask,a,b,d,e,f=(s or ''):match('^pending 030 %S+ (%d+) %d+ %d+ (%d+) (%d+) (%d+) (%d+) (%d+)$')
-    if mask then
+    local version,mask,fields=(s or ''):match('^pending (%d+) %S+ (%d+) %d+ %d+ ([%d ]+)$')
+    if version=='030' or version=='041' then
+        local count=version=='030' and 5 or #options
         local original=tonumber(mask)
-        local view={tonumber(a),tonumber(b),tonumber(d),tonumber(e),tonumber(f)}
-        for n,o in ipairs(options) do if not allowed(o,view[n]) then return end end
-        if valid(original) and s==tag(c,original,view) then return original,'030',view end
+        if not valid(original) then return end
+        local view={}
+        for field in fields:gmatch('%d+') do
+            local n,x=#view+1,tonumber(field)
+            if n>count or not allowed(options[n],x) then return end
+            view[n]=x
+        end
+        if #view==count and s==tag(c,original,view,version) then return original,version,view end
         return
     end
     local v=tonumber((s or ''):match('^pending 02[01] %S+ (%d+) '))
     if not valid(v) then return end
     if s==tag(c,v) then return v,'021' end
     if s=='pending 020 '..c.key..' '..v..' '..dim(v) and v~=dim(v) then return v,'020' end
+end
+-- Older versions could not have applied the partial foreground mask.
+local function owned_effect(value,base,version)
+    return value==base or value==dim(base)
+        or (version~='020' and value==visible(base))
+        or (version=='041' and value==partial(base))
 end
 local function restore(c,why)
     if not c.saved then return true end
@@ -331,7 +351,7 @@ local function manual()
     local v=native.probe()
     if not valid(v) then say('Cannot read Effects. No change.');return end
     if menu_reason(i) then say('Close Effects, Misc. or the unidentified menu before recovery.');return end
-    if v~=original and v~=dim(original) and (version=='020' or v~=visible(original)) then
+    if not owned_effect(v,original,version) then
         report(c,'BLOCKED - different setting '..fmt(v)..'. Saved original '..fmt(original)..
             '. Original On rows (1-18) = '..positions(original)..'.');return
     end
@@ -377,8 +397,8 @@ local function inspect(mode,loginKey)
         -- Continue only a fully verified journal for this identity. Keep
         -- the original on disk until normal verified restoration. There
         -- is no special startup setter, even if the old mask was saved.
-        if mode=='auto' and loginKey==c.key and (format=='021' or format=='030') and base
-            and (v==base or v==visible(base) or v==dim(base)) and read_note(c)==s then
+        if mode=='auto' and loginKey==c.key and base and format~='020'
+            and owned_effect(v,base,format) and read_note(c)==s then
             local ok,err=snapshot(c,view)
             if not ok then report(c,'PENDING - '..err..'. Check //bdim restore.');return end
             c.saved,c.original,c.expected=s,base,v
@@ -422,7 +442,7 @@ local function switch(c,front,state)
         local s=tag(c,c.original,c.view)
         if read_note(c)~=(c.saved or 'clean') then stop('journal changed');return end
         if c.saved~=s then
-            -- Includes promotion of a verified Effects-only journal after upgrading.
+            -- Promote a verified earlier journal before using new targets.
             if not mark(c,s) then stop('check recovery journal');return end
             c.saved=s
         end
@@ -437,7 +457,8 @@ local function switch(c,front,state)
         c.active=nil
     end
     if target~=v then
-        local fn=not front and native.apply or c.quality=='low' and native.hide or native.show
+        local fn=not front and native.apply or c.quality=='low' and native.hide
+            or c.quality=='medium' and native.partial or native.show
         c.attempt=target
         local after,reason,called=fn(c.original,c.expected)
         if after~=target then
@@ -545,7 +566,7 @@ local function queue_login(name)
         if ok and c and usable(i) and (not name or name=='' or name==c.name) then
             if key==c.key and zone==i.zone then
                 boot=nil
-                record(c,'STARTUP 0.4.0 local - stable login')
+                record(c,'STARTUP 0.4.1 local - stable login')
                 local good=pcall(start,'auto',key,token.quality)
                 if not good then
                     if session then stop('startup error') end

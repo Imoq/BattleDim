@@ -1,5 +1,23 @@
 # BattleDim testing notes
 
+[Player setup](README.md#get-started) · [Recovery](#recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
+
+## 0.4.1 · December 30, 2026
+
+### In-game results
+
+We loaded 0.4.1 on 12 Windower clients. Two clients sent four profile changes in the order Medium, High, Medium, High. All 12 logs recorded the same sequence. Each of the four changes reached all 11 other clients, for 44 remote receipts with no duplicates. No blocked switches or recovery warnings appeared during this test.
+
+With Carbuncle already summoned, we kept the same window in front and switched from High to Medium and back to High. **The halo disappeared and returned without zoning or summoning again.** The client reported `blur=1 → 0 → 1`. Its Effects mask changed from `0x20000` to `0x3DC00` and back, preserving the original Screen shaking preference. Sending that window to the background then produced `blur=0` and `0x3FFFE`.
+
+This confirms the visual change for Carbuncle on the tested setup. We still need observations with other avatars and Trusts, a combat check of the six Medium filters and matched performance runs. No CPU or GPU savings are claimed.
+
+### Visual checks
+
+Watch a single avatar from a fixed position in the active window. With automatic mode running, switch from high to medium and back to high, waiting several seconds at each step. Check the halo at the edge of the avatar. Compare the result with `blur` in the foreground log. If the halo stays unchanged, try summoning the same avatar again in each profile. Record whether the first difference appears on a fresh summon, after zoning or never. A value read back from the game confirms the preference only. A zone transition restores the original settings before applying the profile again.
+
+For a separate effects check, watch the same party member cast a single-target spell on you and on a third party member. In medium, the first target should show the final effect, while the second should be filtered. Repeat in high as a control. Check the original mask and all six original visual values after stopping. No combat performance gain is assumed.
+
 ## 0.4.0 · December 30, 2026
 
 ### In-game profile switching
@@ -46,10 +64,11 @@ These checks tell us which settings FFXI reported. They cannot tell us whether e
 | clip | Clipping Plane | 25 | 13 | 0 |
 | steps | Footstep Effects | 0 (On) | 0 (On) | 1 (Off) |
 | motion | Animation Frame Rate | 3 | 3 | 0 |
+| blur | Avatar and Trust auras (0.4.1) | 1 | 0 | 0 |
 
 Normal shadows use 0. We compared native ranges, saved settings and menu captures to infer the shadow mapping. The motion values are FFXI slider positions. They do not specify an FPS cap.
 
-The 030 recovery line stores the original Effects mask, its two derived targets and the five originals in the order above. Each client tracks its own last confirmed values during a switch. A focus change midway can leave a partial profile until the next eligible update. For a conflict, follow the [recovery instructions](README.md#recovery). Keep the version that created the journal available until recovery succeeds. A verified 021 journal from 0.2.1 through 0.2.3 can resume with its original Effects mask and the current visual settings.
+The 041 recovery line adds the original blur value to the 030 record, which stores the original Effects mask, its visible and filtered targets, and the first five visual settings above. Older journals retain their original meaning. A medium mask is derived from the saved Screen shaking bit and is accepted as a temporary target only for 041. Upgrading from 030 captures the current blur preference. Each client tracks its own last confirmed values during a switch. A focus change midway can leave a partial profile until the next eligible update. For a conflict, follow the [recovery instructions](#recovery). Keep the version that created the journal available until recovery succeeds. A verified 021 journal from 0.2.1 through 0.2.3 can resume with its original Effects mask and the current visual settings.
 
 ## Earlier versions
 
@@ -80,15 +99,38 @@ In the second run, XIris recorded 26 foreground intervals during Aminon and zero
 
 The sessions differed in system load, combat and focus changes. Some characters normally hide effects even in front. Enabling auto can add work in their foreground windows. One client also had repeated focus changes without a verified background transition. The 0.2.1 log could group several waits into a single message. These two runs are **field observations**, with too many differences to isolate the cost of filtering.
 
+## Recovery
+
+The DLL runs inside the game. A crash or a settings save while a profile is active can leave temporary values in place. Before the first change, BattleDim records the character's original settings in a local recovery journal. A `pending` entry on disk is normal during automatic switching. A **PENDING** warning in chat means recovery needs attention.
+
+1. Keep `data\` intact. Bring the same character to the foreground, wait for zoning to finish and close the settings menus. Check `//bdim status`. If switching is still active, run `//bdim stop` first.
+2. For a pending journal, use `//bdim restore`. Verify **Config → Effects, Misc. and Misc. 2** and the original aura setting. Stop and normal unload both attempt to restore each character's own preferences.
+3. If another edit prevents restoration, use your saved preferences or the original values in the [local log](#local-diagnostics). *Original On rows* counts from 1 (*All effects during battle*) through 18 (*Screen shaking*). Enable only the listed rows, close the menu and retry restoration.
+4. **BLOCKED** can mean a missing or mismatched DLL, an unreadable journal or an unsupported FFXI build. Make sure the Lua and DLL came from the same package. Keep the build checks in place. Resolve recovery with the current version before downgrading.
+
+## Diagnostic commands
+
+These commands operate on the current client. You can play without using them.
+
+| Command | When to use it |
+| --- | --- |
+| `//bdim` or `//bdim status` | Check the local state. In automatic mode, compare the profile and settings with the last log entry. |
+| `//bdim restore` | Recover an interrupted session. Follow [Recovery](#recovery) first. |
+| `//bdim menus` | Log changes in menu classes and menu/chat flags for up to 30 seconds. Repeat to stop. Chat text stays private. |
+| `//bdim focus` | While idle, observe one focus cycle without changing settings. |
+| `//bdim test` | While idle, filter only battle effects for one background cycle and restore them on return. |
+
+The profile commands use Windower IPC. A local profile command can start an idle sender. Remote profile messages affect automatic clients, including those waiting for automatic startup. They leave idle and diagnostic clients alone. A failed broadcast still lets the sender switch locally. A normal logout ends the session. A zone change restores the original settings on departure and resumes switching after arrival when possible.
+
 ## Local diagnostics
 
 Local diagnostic logging is enabled by default. BattleDim appends events to `data/<server>-<id>-<name>.log`. The corresponding `.txt` file is a recovery journal. Both stay local to the addon. The addon has no upload feature. If the folder is synced by another application, that application's settings still apply.
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
-- `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. In high and medium the foreground mask is `0x00000` or `0x20000`. In low and all background windows the mask is `0x1FFFE` or `0x3FFFE`.
+- `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. High uses `0x00000` or `0x20000`. Starting with 0.4.1, medium uses `0x1DC00` or `0x3DC00` to filter the six combinations of party or non-party players acting on monsters, party members or non-party players other than you. In low and all background windows the mask is `0x1FFFE` or `0x3FFFE`.
 - `PROFILE requested` records the level and its origin. A background client stays at minimum, so a new request may require no writes. Check `level=` and the actual settings on the next foreground verification.
 - `WAIT` means a requested change was deferred. Use the next verification to establish which mask was actually applied. A wait alone cannot establish why another client slowed down.
-- `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](README.md#recovery) cover interrupted sessions.
+- `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](#recovery) cover interrupted sessions.
 - `G2 S1 I1 P2` describes the matched configuration layout. These are counts of native lookup matches, unrelated to the number of effects, frames or live writes.
 
 ### Reading a wait
@@ -112,11 +154,25 @@ For a useful comparison, keep the scene, client count, foreground settings, fram
 
 Compare per-client CPU, game update rates, long frames, GPU utilization and responsiveness. Report system activity separately. Include missed transitions and restoration failures. See [XIris issue #395](https://github.com/KraturLabs/XIris/issues/395) for the related discussion.
 
+## Build from source
+
+The native module supports the FFXI client build checked in [config146.hpp](src/config146.hpp). You'll need 64-bit Windows, PowerShell 5.1 or later, Visual Studio 2022 Build Tools in the default location, MSVC x86/x64 C++ tools and a Windows 10 SDK.
+
+From the repository root, adjust the Windower path and run
+
+```powershell
+.\Build.ps1 -Windower 'C:\Windower4' -OutDir "$env:TEMP\BattleDim-build"
+```
+
+The build runs [offline tests](#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
+
+For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim041.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
+
 ## Offline tests
 
-[Build instructions](README.md#build-and-install) cover the prerequisites. The build uses a separate output folder.
+[Build instructions](#build-from-source) cover the prerequisites. The build uses a separate output folder.
 
-- Native tests cover every one of the 262,144 possible 18-bit masks, focus and value conflicts, readback, and synthetic client layouts. Visual tests cover every original value of the five options, incorrect keys and metadata, focus races, failed setters and exact restoration.
+- Native tests cover every one of the 262,144 possible 18-bit masks, focus and value conflicts, readback, and synthetic client layouts. Visual tests cover every original value of the six options, incorrect keys and metadata, focus races, failed setters and exact restoration.
 - With a local Windower installation, a 32-bit host loads the built module through LuaCore and checks its exports and input validation. A simulated client then exercises the addon, including session ownership, interrupted writes, old and current journals, partial transitions, chat input, menu holds, zone changes, manual edits, stop and unload.
 - Two rounds of 12 concurrent processes share an isolated test directory using synthetic identities and different starting masks and visual settings. The two sets include matching targets, intermediate values and a 51-model original. Each loads the real DLL, then exercises game-dependent operations against a test double.
 

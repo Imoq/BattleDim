@@ -39,14 +39,17 @@ local function done(x)
     check(mask==x and (read()=='' or read()=='clean'),'unclean')
 end
 local function visible(x) return x>=131072 and 131072 or 0 end
+-- Hide effects from party and non-party players unless directed to us.
+-- Sum the six independent native bits as an oracle for the production constant.
+local function partial(x) return visible(x)+0x400+0x800+0x1000+0x4000+0x8000+0x10000 end
 local function start(base,behind)
     mask,front=base,not behind
     cmd('auto');last('AUTO READY');run(2500)
     local target=behind and dim(base) or visible(base)
     check(mask==target,'not active')
-    if target~=base then check(read():find('pending 030 ',1,true),'missing journal') end
+    if target~=base then check(read():find('pending 041 ',1,true),'missing journal') end
 end
-local m={version='0.4.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.4.1',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -57,12 +60,12 @@ function m.probe()
 end
 local menu,reads='effects',0
 function m.menu() reads=reads+1;return menu end
-local ids={58,60,62,63,64}
-local original={[58]=0,[60]=51,[62]=10,[63]=0,[64]=2}
-local fg={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3}
-local bg={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
-local med={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3}
-local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0}
+local ids={58,60,62,63,64,200}
+local original={[58]=0,[60]=51,[62]=10,[63]=0,[64]=2,[200]=1}
+local fg={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3,[200]=1}
+local bg={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0}
+local med={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3,[200]=0}
+local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0}
 local live,visualWrites,fault={},0,nil
 local function expect(t)
     for _,id in ipairs(ids) do check(live[id]==t[id],'value for '..id) end
@@ -70,12 +73,15 @@ end
 for _,id in ipairs(ids) do live[id]=original[id] end
 function m.visual(id)
     if fault=='probe' and id==60 then return nil,'wrong-range' end
+    if fault=='blur-probe' and id==200 then return nil,'no-entry' end
     if live[id]==nil then fail('not whitelisted') end
     return live[id],'ready'
 end
 local function edit(id,base,before,desired)
+    local journal=read()
+    local legacyReset=desired==original and id~=200 and journal:find('pending 030 6-9876-Aster ',1,true)
     if p.id~=9876 or p.name~='Aster' or i.server~=6 or live[id]~=before
-        or not read():find('pending 030 6-9876-Aster ',1,true) then fail('visual ownership') end
+        or not (legacyReset or journal:find('pending 041 6-9876-Aster ',1,true)) then fail('visual ownership') end
     if desired~=original then
         if (front and desired~=fg and desired~=low and desired~=med) or (not front and desired~=bg) or i.zoning
             or (i.menu_open and menu~='other') then fail('unsafe visual switch') end
@@ -83,6 +89,7 @@ local function edit(id,base,before,desired)
     end
     if live[id]==desired[id] or base~=original[id] then fail('wrong or redundant visual write') end
     live[id]=desired[id];visualWrites=visualWrites+1
+    if id==200 and desired~=original and fault=='blur-write' then return nil,'readback-failed',1 end
     if id==62 and desired~=original then
         if fault=='readback' then return nil,'readback-failed',1 end
         if fault=='throw' then error('visual exception') end
@@ -94,13 +101,14 @@ function m.medium(id,base,before) return edit(id,base,before,med) end
 function m.low(id,base,before) return edit(id,base,before,low) end
 function m.back(id,base,before) return edit(id,base,before,bg) end
 function m.reset(id,base,before) return edit(id,base,before,original) end
-local function set(v,expected,wantFront,hide)
+local function set(v,expected,wantFront,hide,selective)
     if front~=wantFront or (i.menu_open and menu~='other') or not i.logged_in or i.zoning
-        or not read():match('^pending 0[23][01] ')
+        or not read():match('^pending 0[24]1 ') or (selective and not read():match('^pending 041 '))
         or i.server~=6 or p.id~=9876 or mask~=expected then fail('unsafe application') end
     if mode=='race' then return nil,'focus-changed',0 end
     if mode=='refuse' then return nil,'value-conflict',0 end
-    if front and not hide then shows=shows+1;mask=visible(v) else applies=applies+1;mask=dim(v) end
+    if front and not hide then shows=shows+1;mask=selective and partial(v) or visible(v)
+    else applies=applies+1;mask=dim(v) end
     if mode=='throw' then error('setter exception') end
     if mode=='readback' then return nil,'readback-failed',1 end
     return mask,'ready'
@@ -108,14 +116,15 @@ end
 function m.apply(v,expected) return set(v,expected,false) end
 function m.hide(v,expected) return set(v,expected,true,true) end
 function m.show(v,expected) return set(v,expected,true) end
+function m.partial(v,expected) return set(v,expected,true,false,true) end
 function m.restore(v,expected)
     if p.id~=9876 or p.name~='Aster' or i.server~=6 then fail('restored into wrong client') end
     if mode=='blocked' then return nil,'cannot restore',0 end
-    if mask~=expected or (mask~=dim(v) and mask~=visible(v)) then fail('restore conflict') end
+    if mask~=expected or (mask~=dim(v) and mask~=visible(v) and mask~=partial(v)) then fail('restore conflict') end
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim040=m
+package.loaded._battledim041=m
 local sent={}
 windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
@@ -285,14 +294,14 @@ print('PASS lifecycle - two modes, old journals, identity, zone, unload, crash r
 expect(original)
 local writes=visualWrites
 start(0);expect(fg);local saved=read()
-cmd('status');last('shadow=High models=50 clip=25 steps=On motion=3')
-check(saved=='pending 030 6-9876-Aster 0 0 131070 0 51 10 0 2','full snapshot')
+cmd('status');last('shadow=High models=50 clip=25 steps=On motion=3 blur=On')
+check(saved=='pending 041 6-9876-Aster 0 0 131070 0 51 10 0 2 1','full snapshot')
 run(5000);check(visualWrites==writes+4,'only changed values')
 for _,editor in ipairs({'misc','misc2'}) do
     i.menu_open=true;menu=editor;lose();run(3000);expect(fg)
     cmd('status');last('WAITING ('..editor..')')
     i.menu_open=false;run(2500);expect(bg)
-    cmd('status');last('shadow=Off models=25 clip=0 steps=Off motion=0')
+    cmd('status');last('shadow=Off models=25 clip=0 steps=Off motion=0 blur=Off')
     i.menu_open=true;gain();run(1500);expect(bg)
     i.menu_open=false;run(1000);expect(fg)
 end
@@ -313,7 +322,7 @@ cmd('restore');done(0);expect(original)
 start(12,true);live[60]=34;run(3000);last('PENDING')
 check(mask==12 and live[58]==0 and live[60]==34 and live[64]==2,'external edit preserved')
 gain();cmd('restore');last('BLOCKED');live[60]=51;cmd('restore');done(12);expect(original)
-for _,bad in ipairs({saved..' junk',saved:gsub(' 51 ',' 52 '),saved:gsub('Aster','Other'),saved:sub(1,-3)}) do
+for _,bad in ipairs({saved..' junk',saved:sub(1,-2)..'2',saved:sub(1,-2)..'-1',saved:gsub(' 51 ',' 52 '),saved:gsub('Aster','Other'),saved:sub(1,-3)}) do
     write(bad);cmd('auto');last('BLOCKED');cmd('restore');last('BLOCKED');expect(original)
 end
 write('clean')
@@ -323,18 +332,18 @@ do
     local function receive(s) ev['ipc message']('BattleDim:1:'..s) end
     mask,front=42,true
     receive('low');run(1000);done(42);expect(original)
-    cmd('medium');run(1000);expect(med);check(mask==0 and sent[1]=='BattleDim:1:medium')
+    cmd('medium');run(1000);expect(med);check(mask==partial(42) and sent[1]=='BattleDim:1:medium')
     local note1=read()
     local before=visualWrites
     cmd('medium');receive('medium');ev['addon command']('low','extra');run(1000)
     check(visualWrites==before and #sent==2,'duplicate writes or broadcast')
     i.menu_open,menu=true,'misc'
-    receive('low');run(3000);expect(med);check(mask==0,'premature low')
+    receive('low');run(3000);expect(med);check(mask==partial(42),'premature low')
     i.menu_open=false;run(1000);expect(low);check(mask==dim(42))
     before=visualWrites
     lose();run(2500);gain();run(500);check(visualWrites==before,'low did redundant work')
     receive('high');run(500);expect(fg);check(mask==0)
-    receive('medium');run(500);expect(med);check(#sent==2 and read()==note1)
+    receive('medium');run(500);expect(med);check(mask==partial(42) and #sent==2 and read()==note1)
     ev['outgoing chunk'](0x00D);done(42);expect(original)
     receive('low');ev['zone change'](i.zone);run(3500);expect(low)
     check(mask==dim(42) and read()==note1,'level during zone')
@@ -343,9 +352,55 @@ do
     windower.send_ipc_message=function() error('offline') end
     cmd('low');last('IPC failed');run(1000);expect(low)
     windower.send_ipc_message=send
-    cmd('medium');run(1000);expect(med)
+    cmd('medium');run(1000);expect(med);check(mask==partial(42))
     queue={};load();last('PENDING');cmd('restore');done(42);expect(original)
-    print('PASS 040 IPC, duplicate broadcasts, deferred menu, focus, zoning, offline fallback and medium recovery')
+    print('PASS 041 IPC, duplicate broadcasts, deferred menu, focus, zoning, offline fallback and medium recovery')
+end
+-- Keep camera choice and the live blur original across focus, crashes
+-- and a menu hold. Exercise both values of the new setting.
+do
+    for _,blur in ipairs({0,1}) do
+        original[200],live[200]=blur,blur
+        for _,base in ipairs({42,0x2002A}) do
+            start(base);expect(fg)
+            i.menu_open,menu=true,'effects'
+            cmd('medium');run(1500);expect(fg);check(mask==visible(base))
+            i.menu_open=false;run(1000);expect(med);check(mask==partial(base))
+            lose();run(2500);expect(bg);check(mask==dim(base))
+            gain();run(1000);expect(med);check(mask==partial(base))
+            local pending=read()
+            check(pending:sub(-2)==' '..blur,'saved blur preference')
+            queue={};load();last('PENDING')
+            mask=partial(base)+1;cmd('restore');last('BLOCKED');expect(med)
+            check(read()==pending and mask==partial(base)+1,'foreign mask overwritten')
+            mask=partial(base);cmd('restore');done(base);expect(original)
+        end
+    end
+    -- Blur is read before any edit. If its write fails, restore all
+    -- previous fields and the medium mask together.
+    fault='blur-probe';cmd('auto');last('BLOCKED');done(0x2002A);expect(original)
+    fault=nil;live[200]=2;cmd('auto');last('BLOCKED');done(0x2002A)
+    live[200]=original[200];fault='blur-write'
+    cmd('medium');run(2000);last('STOP');done(0x2002A);expect(original);fault=nil
+    start(42);live[200]=0;run(3000);last('PENDING')
+    check(mask==42 and live[200]==0,'external blur edit overwritten')
+    live[200]=1;cmd('restore');done(42);expect(original)
+
+    -- Old journals have no authority over a newly introduced temporary
+    -- mask. A legitimate 030 reset restores its five values only.
+    local legacy='pending 030 6-9876-Aster 42 0 131070 0 51 10 0 2'
+    for _,entry in ipairs({'pending 020 6-9876-Aster 42 131070',
+                            'pending 021 6-9876-Aster 42 0 131070',legacy}) do
+        write(entry);mask=partial(42);cmd('restore');last('BLOCKED')
+        check(mask==partial(42) and read()==entry,'old record accepted new temporary mask')
+    end
+    for _,blur in ipairs({0,1}) do
+        original[200],live[200]=blur,blur
+        write(legacy);mask=dim(42)
+        for _,id in ipairs(ids) do if id~=200 then live[id]=bg[id] end end
+        cmd('restore');done(42);expect(original)
+    end
+    print('PASS partial mask, camera, blur, last setter failure, foreign edits and legacy 030 restore')
 end
 -- Private login opt-in. This sandbox is isolated from all real clients.
 local cfg=assert(io.open('data/autostart.txt','w'));cfg:write('auto\n');cfg:close()
@@ -375,7 +430,7 @@ for _,base in ipairs({0,0x20001,0x3ffff,42}) do
             mask,front=current,fg
             write(journal(base));load();run(4000)
             check(mask==current and read()==journal(base),'baseline before stability')
-            run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','030',1)..' 0 51 10 0 2','auto resume')
+            run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','041',1)..' 0 51 10 0 2 1','auto resume')
             cmd('status');last(('original 0x%05X'):format(base))
             logout_request(1,false,false);done(base)
             ev.logout();run(3000);done(base)
@@ -390,8 +445,22 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.4.0 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.4.1 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
 mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
 load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
 ev.unload();expect(original);done(0)
-print('PASS 030 login recovery and original visual preferences including 51 models')
+-- The 030 snapshot has only five visual values. Its replacement must
+-- capture blur before the first 041 edit, including a stored zero.
+for _,blur in ipairs({0,1}) do
+    original[200],live[200]=blur,blur
+    local legacy=journal(42):gsub('021','030',1)..' 0 51 10 0 2'
+    for _,id in ipairs(ids) do if id~=200 then live[id]=bg[id] end end
+    write(legacy);mask=dim(42);front=true;load();run(8500);expect(fg)
+    local upgraded=legacy:gsub('030','041',1)..' '..blur
+    check(mask==visible(42) and read()==upgraded,'legacy blur capture')
+    cmd('medium');run(1000);expect(med);check(mask==partial(42))
+    queue={};load();run(8500);expect(fg)
+    check(mask==visible(42) and read()==upgraded,'auto resume from medium')
+    ev.unload();run(2000);done(42);expect(original)
+end
+print('PASS 030 migration, 041 login recovery, medium interruption and original preferences including 51 models')
