@@ -5,6 +5,8 @@
 
 When I switch between FFXI windows, I want to see the spell or weapon skill on the character I'm playing. I also want to know whether the other clients can spend less time processing effects I won't see. BattleDim changes FFXI's own **Config → Effects** filters as each window gains or loses focus. It runs independently of XIris and leaves frame limits alone.
 
+**Current source · 0.2.2** improves [wait diagnostics](TESTING.md#local-diagnostics) and has passed offline tests only. The [0.2.1 field version](https://github.com/Imoq/BattleDim/tree/1269b6c1ff7238895a6a9f8cee9a082d204be0bc) is the one we played in Sortie. Both use the same `_battledim021.dll` and recovery format. When upgrading from 0.2.1, stop and unload first, preserve `data\`, then replace only `BattleDim.lua`.
+
 **Windows · Windower 4 x86 · one tested FFXI client build.** No Ashita support or XIris integration yet. See [field observations and the test plan](TESTING.md) and [XIris issue #395](https://github.com/KraturLabs/XIris/issues/395).
 
 ## What changes

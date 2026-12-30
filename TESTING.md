@@ -33,6 +33,17 @@ Debug logging is enabled during the proof of concept. BattleDim appends events t
 - `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](README.md#recovery) cover interrupted sessions.
 - `G2 S1 I1 P2` describes the matched configuration layout. These are counts of native lookup matches, unrelated to the number of effects, frames or live writes.
 
+### Reading a wait in 0.2.2
+
+The log now pairs each observed wait with its end. This synthetic example shows a window that came back to the foreground while a menu was still open.
+
+```text
+WAIT target=BACKGROUND reason=menu
+WAIT_END target=BACKGROUND reason=menu elapsed_ms=2750 outcome=focus-returned
+```
+
+Reasons distinguish menu, chat, both, unavailable input state (`unknown`) and zone or login state. They describe what Windower reported. They cannot identify a specific menu. A changed reason starts a new interval. Returning to the previous focus, stopping or leaving a zone closes the current interval. A crash may leave it open. Elapsed milliseconds run from the first blocked poll to the end observation. A `cleared` wait means the condition cleared. Look for a separate verified mask before treating the window as filtered. Logging runs on the existing checks without adding a per-frame poll.
+
 **Keep raw logs and recovery journals private.** File names include world, character ID and character name. The startup line also includes the character name. Logs append across sessions. When reporting an issue, copy only relevant lines, replace names with consistent aliases, omit paths and IDs, and describe the client build, focus sequence, menu/chat state and any zoning. Never upload your journal. Preserve it during upgrades.
 
 ## What we will measure next

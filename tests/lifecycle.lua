@@ -118,6 +118,44 @@ cmd('status');last('WAITING (menu/chat)');i.menu_open=false;run(750);check(mask=
 i.chat_open=true;lose();run(5000);check(mask==0)
 cmd('status');last('WAITING (menu/chat)');i.chat_open=false;run(2500);check(mask==dim(42))
 cmd('stop');gain();done(42)
+-- Separate lost-focus waits even when the menu stays open between trips.
+-- Repeated polls must not write one log entry per tick or touch the mask.
+local function diagnostics()
+    local f=assert(io.open('data/6-9876-Aster.log','r'))
+    local s=f:read('*a');f:close();return s
+end
+start(42);local offset=#diagnostics()
+local initial=applies+shows
+i.menu_open=true
+for n=1,2 do
+    lose();run(3000);gain();run(1000)
+end
+check(applies+shows==initial and mask==0,'menu blocks background changes')
+local excerpt=diagnostics():sub(offset+1)
+local _,begins=excerpt:gsub('WAIT target=BACKGROUND reason=menu\n','')
+local _,ends=excerpt:gsub('WAIT_END target=BACKGROUND reason=menu elapsed_ms=2750 outcome=focus%-returned','')
+check(begins==2 and ends==2,'each focus loss gets one bounded wait')
+offset=#diagnostics()
+lose();run(1000);i.menu_open=false;i.chat_open=true;run(1000)
+i.chat_open=nil;run(1000)
+check(applies+shows==initial,'unknown input state blocks writes')
+i.chat_open=false;run(500);check(mask==0,'background settle time')
+run(2000);check(mask==dim(42),'resume when input closes')
+i.menu_open=true;i.chat_open=true;gain();run(1500);cmd('stop');done(42)
+excerpt=diagnostics():sub(offset+1)
+check(excerpt:find('reason=menu elapsed_ms=1000 outcome=reason%-changed'),'menu to chat')
+check(excerpt:find('reason=chat elapsed_ms=1000 outcome=reason%-changed'),'chat to unknown')
+check(excerpt:find('reason=unknown elapsed_ms=1000 outcome=cleared'),'unknown to eligible')
+check(excerpt:find('WAIT_END target=FOREGROUND reason=menu%+chat elapsed_ms=1500 outcome=manual'),'stop while waiting')
+i.menu_open=false;i.chat_open=false
+start(42);offset=#diagnostics()
+i.zoning=true;lose();run(1500);ev['outgoing chunk'](0x00D);done(42)
+check(diagnostics():sub(offset+1):find('WAIT_END target=BACKGROUND reason=zone%-or%-login elapsed_ms=1250 outcome=leaving zone'),'zone closes wait')
+i.zoning=false;ev['incoming chunk'](0x00A);run(4000);check(mask==dim(42))
+i.menu_open=true;gain();run(500)
+local clock=m.ms
+m.ms=function() error('unavailable clock while stopping') end
+cmd('stop');m.ms=clock;done(42);i.menu_open=false
 -- A new preference between sessions is honored. Each session keeps its own.
 start(0x20103);check(mask==0x20000);lose();run(3000);check(mask==0x3fffe)
 gain();run(1000);check(mask==0x20000);cmd('stop');done(0x20103)

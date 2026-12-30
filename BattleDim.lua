@@ -2,9 +2,11 @@
 -- BattleDim by Alex and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Alex & Teo (ChatGPT)'
-_addon.version='0.2.1'
+_addon.version='0.2.2'
 _addon.commands={'bdim'}
 
+-- The native interface and journal format are unchanged from 0.2.1.
+local native_version='0.2.1'
 local root=windower.addon_path..'data/'
 local native,session
 local leaving=false
@@ -48,7 +50,7 @@ local function load_native()
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
     local ok,m=pcall(require,'_battledim021')
     package.cpath=prev
-    if not ok or type(m)~='table' or m.version~=_addon.version then
+    if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
     end
     native=m
@@ -108,8 +110,26 @@ local function restore(c,why)
     record(c,'RESTORED '..fmt(c.original)..' verified ('..why..')')
     return true
 end
+-- Bound each observed deferral even if focus returns before any write.
+-- Elapsed time is between observations, not the OS window switch times.
+local function end_wait(c,outcome,now)
+    local h=c.held
+    if not h then return end
+    c.held=nil
+    record(c,('WAIT_END target=%s reason=%s elapsed_ms=%.0f outcome=%s'):format(
+        h.target,h.reason,(now or native.ms())-h.since,outcome))
+end
+local function wait_reason(i)
+    if not usable(i) then return 'zone-or-login' end
+    if i.menu_open==true and i.chat_open==true then return 'menu+chat' end
+    if i.menu_open==true then return 'menu' end
+    if i.chat_open==true then return 'chat' end
+    if i.menu_open~=false or i.chat_open~=false then return 'unknown' end
+end
 local function release(c,why)
-    c.stable,c.last,c.active,c.verify,c.held=nil,nil,nil,nil,nil
+    -- An unavailable diagnostic clock must never prevent restoration.
+    if c.held then pcall(end_wait,c,why) end
+    c.stable,c.last,c.active,c.verify=nil,nil,nil,nil
     local ok,done,err=pcall(restore,c,why)
     if ok and done then return true end
     session=nil
@@ -243,11 +263,12 @@ local function poll(c)
     local now=native.ms()
     local front=windower.has_focus()
     if now<settle or type(front)~='boolean' then c.stable=nil;return end
+    local state=front and 'FOREGROUND' or 'BACKGROUND'
+    if c.held and state~=c.held.target then end_wait(c,'focus-returned',now) end
     if front and c.mode~='auto' then
         if c.active or c.saved then clear_cycle('focus') end
         c.stable=nil;return
     end
-    local state=front and 'FOREGROUND' or 'BACKGROUND'
     if c.active==state and (not c.verify or now<c.verify) then return end
     local w,g,ch=native.focus()
     local wanted=front and 'self' or 'other'
@@ -264,11 +285,16 @@ local function poll(c)
         return
     end
     local info=windower.ffxi.get_info()
-    if not usable(info) or info.menu_open~=false or info.chat_open~=false then
-        if not c.held then record(c,'WAIT for zone, menu or chat');c.held=true end
+    local reason=wait_reason(info)
+    if reason then
+        if c.held and c.held.reason~=reason then end_wait(c,'reason-changed',now) end
+        if not c.held then
+            c.held={target=state,reason=reason,since=now}
+            record(c,'WAIT target='..state..' reason='..reason)
+        end
         c.stable=nil;return
     end
-    c.held=nil
+    end_wait(c,'cleared',now)
     if info.zone~=c.zone then
         clear_cycle('zone poll')
         c.zone=info.zone;settle=now+2000;return
