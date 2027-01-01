@@ -6,11 +6,11 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.4.2 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.2.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.2.zip.sha256) · [12-client field test](TESTING.md#apollyon-sw3)
+**[Download BattleDim 0.4.3 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.3.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.3.zip.sha256) · [12-client field test](TESTING.md#apollyon-sw3)
 
-Windows · Windower 4 (x86) · Experimental pre-release · Works with or without XIris
+Windows · Windower 4 (x86) · Works with or without XIris
 
-The ZIP includes the matching Lua addon and DLL. GitHub's source archives require a [build](TESTING.md#build-from-source). Still using [0.4.1](https://github.com/Imoq/BattleDim/releases/tag/v0.4.1)? Upgrade to 0.4.2 to choose a background profile.
+The ZIP includes the matching Lua addon and DLL. GitHub's source archives require a [build](TESTING.md#build-from-source).
 
 ![BattleDim profiles in Western Altepa Desert. High shows detailed shadows and a bright glow around Carbuncle. Medium keeps normal shadows without the extra glow. Low turns both off.](docs/profiles.png)
 
@@ -18,15 +18,20 @@ The ZIP includes the matching Lua addon and DLL. GitHub's source archives requir
 
 ## Get started
 
-1. [Upgrading?](#upgrading) Stop and back up the previous version first. Extract the BattleDim folder from the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim042.dll`.
-2. Log in, close the game's settings menus and run `//lua load BattleDim`. Look for **READY**. The addon starts idle on a fresh install.
-3. Run `//bdim auto` in each window you want to manage. **AUTO READY** starts you in High. [Using several clients?](#multiple-clients)
+1. [Upgrading?](#upgrading) Back up the previous version first. Extract the `BattleDim` folder from the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim043.dll`.
+2. Add this one line to `Windower4\scripts\init.txt` to start BattleDim every time you play.
 
-Switch away for a couple of seconds, then come back. **`//bdim stop` restores this character's original settings.** Stop before changing those settings by hand.
+   ```text
+   lua load BattleDim
+   ```
+
+Already in game? Type `//lua load BattleDim` in the window you want to use, or [load it on several clients](#multiple-clients). **Loading is all it takes.** Once the character and zone are stable, expect **AUTO READY** in about five seconds. The active window starts on High and the others on Low.
+
+**To turn it off**, run `//lua unload BattleDim`. On normal unload, BattleDim restores that character's original settings. Remove the load line from `init.txt` if you only want to use BattleDim on demand.
 
 ## Pick a profile
 
-Type a profile command **once in one window**, without Send. All local BattleDim clients in automatic mode follow it, even outside your party.
+Type a profile command **once in one window**, without Send. All active BattleDim clients on this computer follow it, even outside your party.
 
 | Command | What you'll see in the active window |
 | --- | --- |
@@ -38,9 +43,9 @@ A fresh session starts in High with Low in the background. Choices last across z
 
 ### Choose a background profile
 
-**New in 0.4.2.** If you play with several windows visible, you may want to watch your healer cast on a second monitor while you control your tank. Use `//bdim bg effects` to see the animations without turning up shadows or model count. Use `//bdim bg high` if you want the full view everywhere.
+If you play with several windows visible, you may want to watch your healer cast on a second monitor while you control your tank. Use `//bdim bg effects` to see the animations without turning up shadows or model count. Use `//bdim bg high` if you want the full view everywhere.
 
-Enter one command in any participating window. It sets the background profile for all local clients in automatic mode and leaves the foreground profile alone.
+Enter one command in any participating window. It sets the background profile for all participating clients and leaves the foreground profile alone.
 
 | Command | Background settings |
 | --- | --- |
@@ -84,31 +89,21 @@ In **Config → Effects**, On means the effect is hidden. BattleDim keeps *All e
 
 ## Multiple clients
 
-If you use Windower's Send addon, run these two commands separately. Wait for **READY** before the second one. `@all` includes every local client receiving Send.
+With the `init.txt` setup above, each window starts on its own. If you already have several clients open and use Windower's Send addon, `//send @all lua load BattleDim` loads BattleDim on every client receiving Send. Use `//send @all lua unload BattleDim` to unload it on all of them.
 
-```text
-//send @all lua load BattleDim
-//send @all bdim auto
-```
+For profile changes, type a command such as `//bdim medium` in **one** window. BattleDim shares it with the other clients, including those still starting up. Repeat your selection if another client joins later.
 
-After that, use profile commands directly. A single command reaches clients in automatic mode and those waiting for automatic startup. A stopped client ignores remote changes. You can start it again with `//bdim auto`. Repeat the profile command to include a late arrival.
-
-Use `//send @all bdim stop` to restore settings in every participating window. You can then unload with `//send @all lua unload BattleDim`.
-
-<details>
-<summary>Start automatically at login</summary>
-
-Add `lua load BattleDim` to `Windower4\scripts\init.txt`. Create `Windower4\addons\BattleDim\data\autostart.txt` with just `auto` on its first line. The addon waits for a stable login. To return to manual activation, replace `auto` with `off` and stop any active session.
-
-</details>
+To pause a single client and restore its original settings, use `//bdim stop` there. It ignores remote profile changes while paused. A local profile command, a reload or the next login resumes switching. Pause before editing the game's settings by hand.
 
 ## Upgrading
 
-Stop and unload the old version on all clients. Resolve any **PENDING** warning first. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
+Run `//bdim stop` on each client using the old version. Resolve any **PENDING** warning before unloading it with `//lua unload BattleDim`. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
+
+**Changed in 0.4.3.** Loading BattleDim now starts switching even if you previously disabled automatic startup. If `init.txt` already loads the addon, you're all set. You can remove any separate activation line from old scripts.
 
 ## If something looks wrong
 
-- **Check one window** with `//bdim`. It shows the local state and, while automatic mode is active, the current settings. A profile message confirms sending. Check another window to confirm delivery.
+- **Check one window** with `//bdim`. **STARTING** means BattleDim is waiting for a stable login. Once active, it shows the current settings. A profile message confirms sending. Check another window to confirm delivery.
 - **Waiting for a switch?** Close Config → Effects, Misc. and Misc. 2. BattleDim also waits for an unidentified menu or a zone transition. Background switching normally takes about a second.
 - **BLOCKED or PENDING?** Keep the `data` folder intact and follow [recovery and troubleshooting](TESTING.md#recovery). The DLL supports the FFXI client build tested in December 2026 and January 2027. A game update can require a new build of BattleDim.
 

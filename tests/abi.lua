@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 package.cpath = './libs/?.dll'
-local m = require('_battledim042')
-assert(m.version == '0.4.2' and type(m.ms())=='number')
+local m = require('_battledim043')
+assert(m.version == '0.4.3' and type(m.ms())=='number')
 -- The test process has no game. No attempts to change settings.
 local allowed={self=true,other=true,none=true,unknown=true}
 local win,gui,changed=m.focus()

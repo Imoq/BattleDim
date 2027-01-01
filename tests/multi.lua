@@ -4,9 +4,9 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim042')
+local real=require('_battledim043')
 local result,reason=real.probe()
-assert(real.version=='0.4.2' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.4.3' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
 for _,name in ipairs({'visual','front','back','reset','medium','low','hide','partial',
                      'bgshow','bgpartial','bghigh','bgmedium'}) do assert(type(real[name])=='function',name) end
@@ -56,7 +56,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.4.2',ms=function() return clock end}
+local m={version='0.4.3',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -113,7 +113,7 @@ function m.back(id,base,expected) return setVisual(id,base,expected,low,false) e
 function m.bghigh(id,base,expected) return setVisual(id,base,expected,high,false) end
 function m.bgmedium(id,base,expected) return setVisual(id,base,expected,medium,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
-package.loaded._battledim042=m
+package.loaded._battledim043=m
 local sent={}
 _addon={}
 windower={addon_path='./',has_focus=front,
@@ -234,6 +234,7 @@ signal('ready')
 barrier('go.txt')
 i.logged_in=true
 emit('login',p.name)
+if slot%2==0 then emit('addon command','auto') end
 run(8)
 steady('arm from foreground or background')
 local required=persisted==mask and 0 or 1
@@ -369,7 +370,7 @@ local atStop=writes()
 emit('ipc message','BattleDim:1:bg:high')
 run(8)
 check(mask==original and writes()==atStop,'stop stays idle')
-emit('addon command','auto')
+emit('addon command','high')
 run(8)
 steady('second arm')
 selectWindow(owner%#names+1)
@@ -379,9 +380,10 @@ broadcast('bg:high',high,'high')
 emit('addon command','stop')
 baseline('manual stop restore')
 local manualStop=writes()
+emit('addon command','auto')
 run(8)
 check(writes()==manualStop,'manual stop stays idle')
-emit('addon command','auto')
+emit('addon command','high')
 run(8)
 steady('arm before unload')
 broadcast('bg:high',high,'high')

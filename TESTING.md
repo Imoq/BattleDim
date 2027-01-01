@@ -2,6 +2,14 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.4.3 · Start on load · January 1, 2027
+
+A fresh install now follows the same startup path as a client that previously opted in. After loading in game or receiving a login event, BattleDim checks that the character and zone are stable before saving the original settings. A zone change alone cannot restart a paused session.
+
+Offline tests passed for a clean installation, login and reload, profile selections during startup, cancellation, old startup preferences, recovery and restoration on unload. A legacy activation command has no effect, including after a manual stop. Two rounds of 12 concurrent processes loaded the 0.4.3 DLL and simulated game state and profile delivery. The field results below are from earlier versions.
+
+To check in game, load BattleDim on a logged-in character and look for **AUTO READY**. Switch windows and check `//bdim status` in each. Unload normally and compare the character's settings with their original values. On a later login, verify that the single load line in `init.txt` starts switching.
+
 ## 0.4.2 · Experimental background profiles · January 1, 2027
 
 ### Apollyon SW3
@@ -130,7 +138,7 @@ The foreground estimates use XIris frame counters weighted by focused time. They
 
 In the second run, XIris recorded 26 foreground intervals during Aminon and zero long-frame warnings in the active window during that fight. Over the full run we counted 237 long frames across the six clients, including 236 in the background, versus 15 the previous day. Events on multiple clients may overlap. Neither zero warnings during one fight nor a lower CPU average for that fight proves an improvement.
 
-The sessions differed in system load, combat and focus changes. Some characters normally hide effects even in front. Enabling auto can add work in their foreground windows. One client also had repeated focus changes without a verified background transition. The 0.2.1 log could group several waits into a single message. These two runs are **field observations**, with too many differences to isolate the cost of filtering.
+The sessions differed in system load, combat and focus changes. Some characters normally hide effects even in front. Showing effects can add work in their foreground windows. One client also had repeated focus changes without a verified background transition. The 0.2.1 log could group several waits into a single message. These two runs are **field observations**, with too many differences to isolate the cost of filtering.
 
 ## Recovery
 
@@ -199,7 +207,7 @@ From the repository root, adjust the Windower path and run
 
 The build runs [offline tests](#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
 
-For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim042.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
+For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim043.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
 
 ## Offline tests
 

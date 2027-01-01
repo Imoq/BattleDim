@@ -44,12 +44,12 @@ local function visible(x) return x>=131072 and 131072 or 0 end
 local function partial(x) return visible(x)+0x400+0x800+0x1000+0x4000+0x8000+0x10000 end
 local function start(base,behind)
     mask,front=base,not behind
-    cmd('auto');last('AUTO READY');run(2500)
+    cmd('high');check(msg[#msg-1]:find('AUTO READY',1,true),'start from local profile');run(2500)
     local target=behind and dim(base) or visible(base)
     check(mask==target,'not active')
     if target~=base then check(read():find('pending 041 ',1,true),'missing journal') end
 end
-local m={version='0.4.2',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.4.3',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -128,7 +128,7 @@ function m.restore(v,expected)
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim042=m
+package.loaded._battledim043=m
 local sent={}
 windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
@@ -140,30 +140,34 @@ end
 local function load()
     _addon={};ev={};dofile('BattleDim.lua');ev.load()
 end
-load();last('READY');lose();run(3000);gain();done(42)
-mode='no-build';cmd('auto');last('BLOCKED')
-mode='readonly';cmd('auto');last('BLOCKED')
-mode='ok';i.logged_in=false;cmd('auto');last('Wait for login');i.logged_in=true
+-- Cancel the pending load for the tests that deliberately start idle.
+local function loadIdle()
+    load();cmd('stop')
+end
+loadIdle();last('READY');lose();run(3000);gain();done(42)
+mode='no-build';cmd('high');last('BLOCKED')
+mode='readonly';cmd('high');last('BLOCKED')
+mode='ok';i.logged_in=false;cmd('high');last('Wait for login');i.logged_in=true
 for _,s in ipairs({'pending 020 6-777-Other 42 131070','pending 020 6-9876-Aster 42 131071',
                     'pending 021 6-9876-Aster 42 0 131071','pending 021 6-9876-Aster 42 0 131070 junk'}) do
-    write(s);cmd('auto');last('BLOCKED');cmd('restore');last('BLOCKED')
+    write(s);cmd('high');last('BLOCKED');cmd('restore');last('BLOCKED')
 end
 -- Recognize old recovery records, but never use foreground as a valid
 -- old temporary value. Version 0.2.0 could only apply the background mask.
 write('pending 020 6-9876-Aster 42 131070')
 mask=0;cmd('restore');last('BLOCKED');check(mask==0)
 mask=131070;cmd('restore');done(42)
-cmd('auto');cmd('stop');lose();run(2500);gain();done(42);check(applies==0 and shows==0)
+cmd('high');cmd('stop');lose();run(2500);gain();done(42);check(applies==0 and shows==0)
 cmd('focus');run(1000);done(42);lose();run(2500);last('FOCUS stable');gain();done(42)
 cmd('test');run(1000);done(42);lose();run(2500);gain();done(42);lose();run(2500);done(42);gain()
 -- No timer expiration, no edits with an unknown foreground or in Effects.
-signal='unknown';cmd('auto');run(2500);done(42);lose();run(3000);done(42)
+signal='unknown';cmd('high');run(2500);done(42);lose();run(3000);done(42)
 signal=nil;changed=1;run(3000);done(42)
 changed=0;i.menu_open=true;run(3500);done(42)
 i.menu_open=false;i.chat_open=true;run(3500);check(mask==dim(42),'chat is allowed')
 i.chat_open=false;run(2500);check(mask==dim(42))
 front=true;run(750);check(mask==visible(42))
-cmd('auto');last('original 0x0002A')
+cmd('status');last('original 0x0002A')
 lose();run(500);gain();run(2500);check(mask==0);cmd('stop');done(42)
 -- The open Effects editor holds either direction. Moving directly from
 -- Effects to another menu must release it, even while the chat box is open.
@@ -246,31 +250,31 @@ start(0x20103);check(mask==0x20000);lose();run(3000);check(mask==0x3fffe)
 gain();run(1000);check(mask==0x20000);cmd('stop');done(0x20103)
 -- Faults on initial write and on direct background -> foreground transition.
 for _,why in ipairs({'throw','readback','refuse'}) do
-    mode=why;cmd('auto');run(2000);done(0x20103);last('STOP')
+    mode=why;cmd('high');run(2000);done(0x20103);last('STOP')
     mode='ok';start(0x20103,true);mode=why;gain();run(2000);done(0x20103);last('STOP')
 end
-mode='race';cmd('auto');run(2000);check(mask==0x20103)
+mode='race';cmd('high');run(2000);check(mask==0x20103)
 mode='ok';run(3000);check(mask==0x20000);lose();run(3000);check(mask==0x3fffe)
 cmd('stop');done(0x20103);gain()
-mode='timer';cmd('auto');last('STOP');mode='ok';done(0x20103)
+mode='timer';cmd('high');last('STOP');mode='ok';done(0x20103)
 local open=io.open
 io.open=function(path,how)
     if how=='w' and path:match('Aster%.txt$') then return nil end
     return open(path,how)
 end
-cmd('auto');run(3000);last('STOP');done(0x20103);io.open=open
--- Recovery after a failed restore persists across reload. No silent auto-start.
+cmd('high');run(3000);last('STOP');done(0x20103);io.open=open
+-- Cancelling startup leaves pending recovery accessible to manual restore.
 start(125,true);mode='blocked';cmd('stop');last('PENDING');check(mask==dim(125))
-mode='ok';load();last('PENDING');cmd('auto');last('PENDING')
+mode='ok';loadIdle();last('PENDING');cmd('high');last('PENDING')
 cmd('restore');check(mask==dim(125));gain()
 i.menu_open=true;menu='effects';cmd('restore');check(mask==dim(125));last('Close Effects')
 menu='unknown';cmd('restore');check(mask==dim(125))
 menu='other';cmd('restore');done(125);i.menu_open=false;menu='effects'
 -- Simulate process loss in both states and after a switch back to the baseline.
 for _,behind in ipairs({false,true}) do
-    start(54321,behind);queue={};front=true;load();last('PENDING');cmd('restore');done(54321)
+    start(54321,behind);queue={};front=true;loadIdle();last('PENDING');cmd('restore');done(54321)
 end
-start(0,true);gain();run(750);check(mask==0);queue={};load();last('PENDING');cmd('restore');done(0)
+start(0,true);gain();run(750);check(mask==0);queue={};loadIdle();last('PENDING');cmd('restore');done(0)
 start(13);i.server=8;cmd('stop');last('PENDING');check(mask==visible(13))
 cmd('restore');last('No pending');i.server=6;cmd('restore');done(13)
 start(17);p.id=777;cmd('stop');last('PENDING')
@@ -288,7 +292,7 @@ for _,behind in ipairs({false,true}) do
     ev['incoming chunk'](0x00A);run(1250);done(22);run(4500);check(mask==want)
     ev['outgoing chunk'](0x00D);done(22);ev['outgoing chunk'](0x00C);run(5000);check(mask==want)
     i.zone=i.zone+1;run(2000);done(22);run(5000);check(mask==want)
-    ev.logout();done(22);ev.login();run(5000);done(22);gain()
+    ev.logout();done(22);ev.login();cmd('stop');run(5000);done(22);gain()
 end
 start(0,true);ev.unload();run(2000);done(0);check(#queue==0)
 start(262143);ev.unload();run(2000);done(262143);check(#queue==0)
@@ -313,21 +317,21 @@ menu='effects';cmd('stop');expect(original);done(0)
 writes=visualWrites
 cmd('test');lose();run(3000);gain();done(0)
 check(visualWrites==writes,'one-shot test stays Effects only')
-fault='probe';cmd('auto');last('BLOCKED');done(0);expect(original)
+fault='probe';cmd('high');last('BLOCKED');done(0);expect(original)
 for _,why in ipairs({'readback','throw'}) do
-    fault=why;cmd('auto');run(3000);last('STOP');done(0);expect(original)
+    fault=why;cmd('high');run(3000);last('STOP');done(0);expect(original)
 end
-fault='race';cmd('auto');run(2500)
+fault='race';cmd('high');run(2500)
 check(live[58]==2 and live[60]==50 and live[62]==10,'partial focus change')
 fault=nil;lose();run(2500);expect(bg);gain();run(1000);expect(fg);cmd('stop');done(0);expect(original)
 -- Crash between two setters followed by manual recovery.
-start(0,true);queue={};live[58]=2;live[60]=51;front=true;load();last('PENDING')
+start(0,true);queue={};live[58]=2;live[60]=51;front=true;loadIdle();last('PENDING')
 cmd('restore');done(0);expect(original)
 start(12,true);live[60]=34;run(3000);last('PENDING')
 check(mask==12 and live[58]==0 and live[60]==34 and live[64]==2,'external edit preserved')
 gain();cmd('restore');last('BLOCKED');live[60]=51;cmd('restore');done(12);expect(original)
 for _,bad in ipairs({saved..' junk',saved:sub(1,-2)..'2',saved:sub(1,-2)..'-1',saved:gsub(' 51 ',' 52 '),saved:gsub('Aster','Other'),saved:sub(1,-3)}) do
-    write(bad);cmd('auto');last('BLOCKED');cmd('restore');last('BLOCKED');expect(original)
+    write(bad);cmd('high');last('BLOCKED');cmd('restore');last('BLOCKED');expect(original)
 end
 write('clean')
 print('PASS visual profiles, focused menus, conflicts, partial writes, interrupted focus, recovery and unchanged masks')
@@ -335,6 +339,7 @@ print('PASS visual profiles, focused menus, conflicts, partial writes, interrupt
 do
     local function receive(s) ev['ipc message']('BattleDim:1:'..s) end
     mask,front=42,true
+    sent={}
     receive('low');run(1000);done(42);expect(original)
     cmd('medium');run(1000);expect(med);check(mask==partial(42) and sent[1]=='BattleDim:1:medium')
     local note1=read()
@@ -357,7 +362,7 @@ do
     cmd('low');last('IPC failed');run(1000);expect(low)
     windower.send_ipc_message=send
     cmd('medium');run(1000);expect(med);check(mask==partial(42))
-    queue={};load();last('PENDING');cmd('restore');done(42);expect(original)
+    queue={};loadIdle();last('PENDING');cmd('restore');done(42);expect(original)
     print('PASS 041 IPC, duplicate broadcasts, deferred menu, focus, zoning, offline fallback and medium recovery')
 end
 -- Keep camera choice and the live blur original across focus, crashes
@@ -374,7 +379,7 @@ do
             gain();run(1000);expect(med);check(mask==partial(base))
             local pending=read()
             check(pending:sub(-2)==' '..blur,'saved blur preference')
-            queue={};load();last('PENDING')
+            queue={};loadIdle();last('PENDING')
             mask=partial(base)+1;cmd('restore');last('BLOCKED');expect(med)
             check(read()==pending and mask==partial(base)+1,'foreign mask overwritten')
             mask=partial(base);cmd('restore');done(base);expect(original)
@@ -382,8 +387,8 @@ do
     end
     -- Blur is read before any edit. If its write fails, restore all
     -- previous fields and the medium mask together.
-    fault='blur-probe';cmd('auto');last('BLOCKED');done(0x2002A);expect(original)
-    fault=nil;live[200]=2;cmd('auto');last('BLOCKED');done(0x2002A)
+    fault='blur-probe';cmd('high');last('BLOCKED');done(0x2002A);expect(original)
+    fault=nil;live[200]=2;cmd('high');last('BLOCKED');done(0x2002A)
     live[200]=original[200];fault='blur-write'
     cmd('medium');run(2000);last('STOP');done(0x2002A);expect(original);fault=nil
     start(42);live[200]=0;run(3000);last('PENDING')
@@ -452,7 +457,7 @@ do
     ev['ipc message']('BattleDim:1:low');run(2500)
     expect(bg);check(mask==dim(base) and read()==saved,'second low did not clear background override')
     receive('medium');run(2500);expect(med)
-    queue={};front=true;load();last('PENDING');cmd('restore');done(base);expect(original)
+    queue={};front=true;loadIdle();last('PENDING');cmd('restore');done(base);expect(original)
     start(base,true);expect(bg);cmd('status');last('level=high bg=low')
     fault='blur-write';receive('high');run(2500);last('STOP');fault=nil;done(base);expect(original)
     gain();cmd('test');n=#sent;cmd('bg','high');receive('medium');run(1000)
@@ -460,8 +465,32 @@ do
     gain();done(base);expect(original)
     print('PASS 042 independent backgrounds, Effects-only comparison, IPC, menu, zones, emergency low and recovery')
 end
--- Private login opt-in. This sandbox is isolated from all real clients.
-local cfg=assert(io.open('data/autostart.txt','w'));cfg:write('auto\n');cfg:close()
+-- An ordinary install has no startup file. No client command is needed.
+do
+    local function legacy()
+        local lines,broadcasts,timers=#msg,#sent,#queue
+        cmd('auto')
+        check(#msg==lines and #sent==broadcasts and #queue==timers,'legacy command had side effects')
+    end
+    mask,front,i.logged_in=42,true,true
+    check(not io.open('data/autostart.txt','r'),'expected a fresh install')
+    load();run(4000);done(42);expect(original)
+    cmd('status');last('STARTING');run(3000)
+    check(mask==0,'fresh load did not apply High');expect(fg)
+    lose();run(2500);expect(bg);check(mask==dim(42),'fresh background')
+    cmd('bg','medium');run(2000);expect(med)
+    legacy();run(2000);expect(med);cmd('status');last('level=high bg=medium')
+    cmd('stop');done(42);expect(original);legacy()
+    ev['ipc message']('BattleDim:1:low');ev['zone change'](i.zone)
+    run(7500);done(42);expect(original);ev.unload()
+    load();run(4000);legacy();cmd('stop');legacy();run(7000)
+    done(42);expect(original);ev.unload()
+    load();legacy();ev['ipc message']('BattleDim:1:bg:effects');legacy()
+    run(4000);done(42);expect(original);run(3500)
+    cmd('status');last('level=high bg=effects');expect(bg);check(mask==0,'legacy command changed startup')
+    ev.unload();done(42);expect(original)
+    print('PASS 043 fresh load, status, delayed profiles, legacy no-op, stop and unload')
+end
 local function journal(v)
     return ('pending 021 6-9876-Aster %d %d %d'):format(v,visible(v),dim(v))
 end
@@ -504,7 +533,7 @@ for _,base in ipairs({0,0x20001,0x3ffff,42}) do
     for _,current in ipairs({base,visible(base),dim(base)}) do
         for _,fg in ipairs({true,false}) do
             mask,front=current,fg
-            write(journal(base));load();run(4000)
+            write(journal(base));load();cmd('auto');run(4000)
             check(mask==current and read()==journal(base),'baseline before stability')
             run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','041',1)..' 0 51 10 0 2 1','auto resume')
             cmd('status');last(('original 0x%05X'):format(base))
@@ -521,7 +550,7 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.4.2 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.4.3 - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
 mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
 load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
 ev.unload();expect(original);done(0)
@@ -540,3 +569,13 @@ for _,blur in ipairs({0,1}) do
     ev.unload();run(2000);done(42);expect(original)
 end
 print('PASS 030 migration, 041 login recovery, medium interruption and original preferences including 51 models')
+
+-- Old opt-in files no longer control activation. Do not edit user files.
+for _,v in ipairs({'auto','off'}) do
+    local cfg=assert(io.open('data/autostart.txt','w'));cfg:write(v..'\n');cfg:close()
+    mask,front=42,true
+    load();run(7500);check(mask==0,'old configuration blocked startup');expect(fg)
+    ev.unload();done(42);expect(original)
+    local f=assert(io.open('data/autostart.txt','r'));check(f:read('*l')==v);f:close()
+end
+print('PASS 043 stale startup preferences ignored and unchanged')

@@ -2,15 +2,15 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.4.2'
+_addon.version='0.4.3'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
-local native_version='0.4.2'
+local native_version='0.4.3'
 local root=windower.addon_path..'data/'
 local native,session
--- Local opt-in. A startup belongs to a single login, never to a zone.
-local boot,autostart
+-- Load and login share one delayed startup. Zoning never starts a session.
+local boot
 local leaving=false
 local settle=0
 local function say(s) windower.add_to_chat(207,'BattleDim '.._addon.version..': '..s) end
@@ -181,7 +181,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim042')
+    local ok,m=pcall(require,'_battledim043')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -425,7 +425,7 @@ local function inspect(mode,loginKey)
             or 'BLOCKED - cannot verify journal. No change.');return
     end
     if not mode then
-        report(c,'READY '..fmt(v)..' ['..native.summary()..']. Idle. //bdim auto');return
+        report(c,'READY '..fmt(v)..' ['..native.summary()..']. Idle. //lua reload BattleDim to restart.');return
     end
     if mode=='auto' then
         local ok,err=snapshot(c)
@@ -578,7 +578,7 @@ local function start(mode,loginKey,quality,background)
     schedule(c)
 end
 local function queue_login(name)
-    if not autostart or session then return end
+    if boot or session then return end
     local token={}
     boot=token
     local attempts,key,zone=0
@@ -589,7 +589,7 @@ local function queue_login(name)
         if ok and c and usable(i) and (not name or name=='' or name==c.name) then
             if key==c.key and zone==i.zone then
                 boot=nil
-                record(c,'STARTUP '.._addon.version..' local - stable login')
+                record(c,'STARTUP '.._addon.version..' - stable login')
                 local good=pcall(start,'auto',key,token.quality,token.background)
                 if not good then
                     if session then stop('startup error') end
@@ -603,7 +603,7 @@ local function queue_login(name)
         end
         if attempts>=120 or not pcall(coroutine.schedule,check,1) then
             boot=nil
-            say('No stable login. Check //bdim status before //bdim auto.')
+            say('No stable login. Once in game, check //bdim status or //lua reload BattleDim.')
         end
     end
     coroutine.schedule(check,4)
@@ -675,6 +675,12 @@ listen('ipc message',function(message)
 end)
 listen('addon command',function(cmd,...)
     cmd=(cmd or 'status'):lower()
+    -- Old startup scripts may still send this, even during login or recovery.
+    if cmd=='auto' then return end
+    if cmd=='status' and boot then
+        say('STARTING - waiting for a stable login. //bdim stop to cancel.')
+        return
+    end
     if wire[cmd] or cmd=='bg' then
         local back=cmd=='bg'
         local level=cmd
@@ -693,19 +699,16 @@ listen('addon command',function(cmd,...)
             (sent and result~=false and ' sent to AUTO clients.' or ' local only. IPC failed.'))
         return
     end
-    if cmd=='auto' or cmd=='test' or cmd=='focus' or cmd=='stop' or cmd=='restore' then boot=nil end
+    if cmd=='test' or cmd=='focus' or cmd=='stop' or cmd=='restore' then boot=nil end
     if cmd=='menus' then watch_menus()
-    elseif cmd=='auto' or cmd=='test' or cmd=='focus' then start(cmd)
+    elseif cmd=='test' or cmd=='focus' then start(cmd)
     elseif cmd=='stop' then
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | bg | auto | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
-    local f=io.open(root..'autostart.txt','r')
-    if f then autostart=f:read('*l')=='auto';f:close() end
-    if not autostart then inspect();return end
     local i=windower.ffxi.get_info()
     if i and i.logged_in then queue_login() end
 end)
