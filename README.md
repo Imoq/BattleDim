@@ -6,9 +6,9 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.6.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.0.zip.sha256) · [Weather controls](#weather-effects) · [12-client field test](TESTING.md#apollyon-sw3)
+**[Download BattleDim 0.6.1 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.1.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.1.zip.sha256) · [Weather controls](#weather-effects) · [12-client field test](TESTING.md#apollyon-sw3)
 
-**New in 0.6.0** · [Adjust music and sound effects](#music-and-sound-effects) in the active window without opening the game menus. Your other clients keep their own volume levels.
+**New in 0.6.1** · [Silence one game window](#music-and-sound-effects) with `//bdim shush`. Repeat it to bring back your exact mix. Color-coded BattleDim notices now follow your Say log window.
 
 Windows · Windower 4 (x86) · Works with or without XIris
 
@@ -27,7 +27,9 @@ The ZIP includes the matching Lua addon and DLL. GitHub's source archives requir
    lua load BattleDim
    ```
 
-Already in game? Type `//lua load BattleDim` in the window you want to use, or [load it on several clients](#multiple-clients). **Loading is all it takes.** Once the character and zone are stable, expect **AUTO READY** in about five seconds. The active window starts on High and the others on Low.
+Already in game? Type `//lua load BattleDim` in the window you want to use, or [load it on several clients](#multiple-clients). **Loading is all it takes.** About five seconds after the character and zone are stable, you'll see the selected profiles in chat. With the defaults, the message reads
+
+> [BattleDim 0.6.1] Ready! Foreground: High | Background: Low
 
 **To turn it off**, run `//lua unload BattleDim`. On normal unload, BattleDim restores that character's original settings. Remove the load line from `init.txt` if you only want to use BattleDim on demand.
 
@@ -56,7 +58,7 @@ Enter one command in any participating window. It sets the background profile fo
 | `//bdim bg effects` | All battle effects with the other settings at Low. |
 | `//bdim bg low` | **Default.** Filter battle effects and minimize the other settings in background windows. |
 
-When you switch to another app, all game windows use the background profile. BattleDim leaves XIris and FPS limits alone. At one rendered frame per second you can miss brief effects even on High. Check `//bdim status` for the foreground profile (`level`), background profile (`bg`) and current local settings.
+When you switch to another app, all game windows use the background profile. BattleDim leaves XIris and FPS limits alone. At one rendered frame per second you can miss brief effects even on High. Check `//bdim status` for the foreground and background profiles and the current settings in that window.
 
 ### Switching profiles mid-battle
 
@@ -104,19 +106,29 @@ The shortcut applies **only to the window you're playing**. Switch away, change 
 
 ## Music and sound effects
 
+**Watching YouTube during Limbus?** Type `//bdim shush` mid-fight. Music and sound effects drop to zero in that FFXI window. Your video keeps playing at its usual volume. Type `//bdim shush` again or use `//bdim unmute` to resume exactly where you left the two sliders, even if one was already at zero.
+
 When weapon skills drown out the music in Dynamis, try `//bdim effects 50`. This sets Sound Effects Volume to 50% in **this window only**. The music and battle animations stay as they are. After the fight, `//bdim audio reset` brings back your original mix.
 
-Use these commands in the active window after **AUTO READY**, with the settings menus closed.
+Use these commands in the active window once BattleDim is ready, with the settings menus closed.
 
 | Command | What it does |
 | --- | --- |
-| `//bdim audio` | Show both game volume levels. |
+| `//bdim shush` · `//bdim mute` | Toggle silence for music and sound effects in this window. |
+| `//bdim unmute` · `//bdim unshush` | Restore the pre-mute mix. Safe to repeat. |
+| `//bdim audio` | Show both game volume levels and whether Shush is active. |
 | `//bdim music 35` | Set Music Volume to 35%. |
 | `//bdim effects 50` | Set Sound Effects Volume to 50%. |
 | `//bdim music` · `//bdim effects` | Check a single channel. |
 | `//bdim music off` · `//bdim music on` | Set music to zero or bring back the last nonzero level. |
 | `//bdim effects reset` | Restore the original sound effects level. |
-| `//bdim audio reset` | Restore both channels without stopping graphics profiles. |
+| `//bdim audio reset` | End Shush and restore the levels from before your first adjustment. |
+
+For example, if you started at 100% on both sliders, set music to 35% and effects to 50%, then used Shush, `//bdim unmute` returns to **35% / 50%**. A later `//bdim audio reset` returns to **100% / 100%**. Unmute before adjusting a single channel.
+
+> [BattleDim] Shhh... Music and sound effects muted.
+>
+> [BattleDim] Sound restored! Music: 35% | Effects: 50%
 
 Both `music` and `effects` accept whole numbers from 0 to 100, `off`, `on` or `reset`. For example, if you set music to 35% and then turn it off, `//bdim music on` brings it back at 35%. If the channel was already at zero and has no previous nonzero level, choose a number first.
 
@@ -136,12 +148,15 @@ To pause a single client and restore its original settings, use `//bdim stop` th
 
 ## Upgrading
 
+**Already on 0.6.0?** Version 0.6.1 uses the same `_battledim060.dll`. Only the Lua code and documentation changed for players.
+
 Run `//bdim stop` on each client using the old version. Resolve any **PENDING** warning before unloading it with `//lua unload BattleDim`. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
 
 **Since 0.4.3**, loading BattleDim starts switching even if you previously disabled automatic startup. If `init.txt` already loads the addon, you're all set. You can remove any separate activation line from old scripts.
 
 ## If something looks wrong
 
+- **Want notices in Window 2?** BattleDim displays colored notices locally in the log window you use for Say. If Say appears in Window 2, BattleDim follows it. The addon never sends a chat message or changes your log filters.
 - **Check one window** with `//bdim`. **STARTING** means BattleDim is waiting for a stable login. Once active, it shows the current graphics settings. Use `//bdim audio` for volume levels. A profile message confirms sending. Check another window to confirm delivery.
 - **Waiting for a switch?** Close Config → Effects, Misc. and Misc. 2. BattleDim also waits for an unidentified menu or a zone transition. Background switching normally takes about a second.
 - **BLOCKED or PENDING?** Keep the `data` folder intact and follow [recovery and troubleshooting](TESTING.md#recovery). The DLL supports the FFXI client build tested in December 2026 and January 2027. A game update can require a new build of BattleDim.

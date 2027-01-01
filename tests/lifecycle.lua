@@ -21,6 +21,11 @@ local function fail(text)
     error(text)
 end
 local function last(text) check(msg[#msg]:find(text,1,true),text) end
+local function lastRecord(text)
+    local tail
+    for line in io.lines('data/6-9876-Aster.log') do tail=line end
+    check(tail and tail:find(text,1,true),'missing log detail '..text)
+end
 local function run(ms)
     for _=1,ms/250 do
         time=time+250
@@ -44,7 +49,7 @@ local function visible(x) return x>=131072 and 131072 or 0 end
 local function partial(x) return visible(x)+0x400+0x800+0x1000+0x4000+0x8000+0x10000 end
 local function start(base,behind)
     mask,front=base,not behind
-    cmd('high');check(msg[#msg-1]:find('AUTO READY',1,true),'start from local profile');run(2500)
+    cmd('high');check(msg[#msg-1]:find('Ready! Foreground: High | Background: Low',1,true),'start from local profile');run(2500)
     local target=behind and dim(base) or visible(base)
     check(mask==target,'not active')
     if target~=base then check(read():find('pending 050 ',1,true),'missing journal') end
@@ -137,7 +142,12 @@ package.loaded._battledim060=m
 local sent={}
 windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
-    add_to_chat=function(_,s) msg[#msg+1]=s end,register_event=function(k,f) ev[k]=f end}
+    add_to_chat=function(route,s)
+        if route~=1 or s:sub(1,2)~=string.char(31,6) or not s:find('] '..string.char(31,36),1,true)
+            or s:sub(-2)~=string.char(30,1) then fail('local chat routing or colors') end
+        if s:find('0[xX]%x+') or s:find('G%d+ S%d+ I%d+ P%d+') then fail('diagnostic code in chat') end
+        msg[#msg+1]=s
+    end,register_event=function(k,f) ev[k]=f end}
 coroutine.schedule=function(f,s)
     if mode=='timer' then error('no scheduler') end
     queue[#queue+1]={at=time+1000*s,fn=f}
@@ -149,7 +159,7 @@ end
 local function loadIdle()
     load();cmd('stop')
 end
-loadIdle();last('READY');lose();run(3000);gain();done(42)
+loadIdle();last('Idle.');lastRecord('READY 0x0002A [G2 S1 I1 P2]');lose();run(3000);gain();done(42)
 mode='no-build';cmd('high');last('BLOCKED')
 mode='readonly';cmd('high');last('BLOCKED')
 mode='ok';i.logged_in=false;cmd('high');last('Wait for login');i.logged_in=true
@@ -172,7 +182,7 @@ changed=0;i.menu_open=true;run(3500);done(42)
 i.menu_open=false;i.chat_open=true;run(3500);check(mask==dim(42),'chat is allowed')
 i.chat_open=false;run(2500);check(mask==dim(42))
 front=true;run(750);check(mask==visible(42))
-cmd('status');last('original 0x0002A')
+cmd('status');last('Foreground: High | Background: Low');lastRecord('original 0x0002A')
 lose();run(500);gain();run(2500);check(mask==0);cmd('stop');done(42)
 -- The open Effects editor holds either direction. Moving directly from
 -- Effects to another menu must release it, even while the chat box is open.
@@ -428,7 +438,7 @@ do
     check(#sent==count,'invalid background command broadcast');done(base);expect(original)
     cmd('bg','EFFECTS');run(2500)
     check(mask==visible(base) and #sent==count+1 and sent[#sent]=='BattleDim:1:bg:effects')
-    expect(fg);cmd('status');last('level=high bg=effects')
+    expect(fg);cmd('status');last('Foreground: High | Background: Effects only')
     local saved=read()
     local pos=#diagnostics()
     lose();run(2500);expect(bg);check(mask==visible(base))
@@ -445,7 +455,7 @@ do
     receive('high');run(2500);receive('medium');run(2500)
     cmd('status');last('WAITING (misc2)');expect(bg);check(total()==n+2)
     i.menu_open=false;run(2500);expect(med);check(mask==partial(base))
-    cmd('status');last('level=high bg=medium')
+    cmd('status');last('Foreground: High | Background: Medium')
     check(#sent==count+1 and read()==saved,'IPC echo or journal rewrite')
     gain();run(1000);expect(fg);check(mask==visible(base))
     cmd('medium');run(1000);expect(med)
@@ -457,13 +467,13 @@ do
     ev['outgoing chunk'](0x00D);done(base);expect(original)
     ev['incoming chunk'](0x00A);run(5000);expect(fg);check(mask==visible(base))
     gain();run(1000);expect(med);check(mask==partial(base))
-    cmd('low');run(1000);cmd('status');last('level=low bg=low')
+    cmd('low');run(1000);cmd('status');last('Foreground: Low | Background: Low')
     cmd('bg','high');run(1000);expect(low);lose();run(2500);expect(fg)
     ev['ipc message']('BattleDim:1:low');run(2500)
     expect(bg);check(mask==dim(base) and read()==saved,'second low did not clear background override')
     receive('medium');run(2500);expect(med)
     queue={};front=true;loadIdle();last('PENDING');cmd('restore');done(base);expect(original)
-    start(base,true);expect(bg);cmd('status');last('level=high bg=low')
+    start(base,true);expect(bg);cmd('status');last('Foreground: High | Background: Low')
     fault='blur-write';receive('high');run(2500);last('STOP');fault=nil;done(base);expect(original)
     gain();cmd('test');n=#sent;cmd('bg','high');receive('medium');run(1000)
     lose();run(2500);expect(original);check(mask==dim(base) and #sent==n,'diagnostic overridden')
@@ -484,7 +494,7 @@ do
     check(mask==0,'fresh load did not apply High');expect(fg)
     lose();run(2500);expect(bg);check(mask==dim(42),'fresh background')
     cmd('bg','medium');run(2000);expect(med)
-    legacy();run(2000);expect(med);cmd('status');last('level=high bg=medium')
+    legacy();run(2000);expect(med);cmd('status');last('Foreground: High | Background: Medium')
     cmd('stop');done(42);expect(original);legacy()
     ev['ipc message']('BattleDim:1:low');ev['zone change'](i.zone)
     run(7500);done(42);expect(original);ev.unload()
@@ -492,7 +502,7 @@ do
     done(42);expect(original);ev.unload()
     load();legacy();ev['ipc message']('BattleDim:1:bg:effects');legacy()
     run(4000);done(42);expect(original);run(3500)
-    cmd('status');last('level=high bg=effects');expect(bg);check(mask==0,'legacy command changed startup')
+    cmd('status');last('Foreground: High | Background: Effects only');expect(bg);check(mask==0,'legacy command changed startup')
     ev.unload();done(42);expect(original)
     print('PASS 043 fresh load, status, delayed profiles, legacy no-op, stop and unload')
 end
@@ -511,13 +521,13 @@ do
     ev['ipc message']('BattleDim:1:bg:medium')
     ev['ipc message']('BattleDim:1:high')
     run(8000);expect(med);check(mask==partial(42),'background choice lost at startup')
-    cmd('status');last('level=high bg=medium')
+    cmd('status');last('Foreground: High | Background: Medium')
     ev.unload();done(42);expect(original)
     load();cmd('bg','high');cmd('low');run(8000)
-    cmd('status');last('level=low bg=low');expect(bg);check(mask==dim(42))
+    cmd('status');last('Foreground: Low | Background: Low');expect(bg);check(mask==dim(42))
     cmd('stop');done(42);expect(original)
     cmd('bg','effects');run(2000)
-    cmd('status');last('level=high bg=effects');expect(bg);check(mask==visible(42))
+    cmd('status');last('Foreground: High | Background: Effects only');expect(bg);check(mask==visible(42))
     ev.unload();done(42);expect(original)
     print('PASS 042 pending startup, emergency reset, local effects start and unload')
 end
@@ -541,7 +551,7 @@ for _,base in ipairs({0,0x20001,0x3ffff,42}) do
             write(journal(base));load();cmd('auto');run(4000)
             check(mask==current and read()==journal(base),'baseline before stability')
             run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','050',1)..' 0 51 10 0 2 1 1','auto resume')
-            cmd('status');last(('original 0x%05X'):format(base))
+            cmd('status');lastRecord(('original 0x%05X'):format(base))
             logout_request(1,false,false);done(base)
             ev.logout();run(3000);done(base)
         end
@@ -683,10 +693,12 @@ do
             fail('wrong audio target, owner or missing marker')
         end
         if not reset and (not front or i.zoning or i.menu_open) then fail('unsafe audio application') end
-        if issue=='switch' then return nil,'focus-changed',0 end
+        if issue=='switch' or (issue=='effects-switch' and id==9) then return nil,'focus-changed',0 end
         if issue=='reset-blocked' and reset then return nil,'value-conflict',0 end
         levels[id]=target;written=written+1
-        if issue=='readback' then return nil,'readback-failed',1 end
+        if issue=='readback' or (issue=='effects-readback' and id==9 and target==0) then
+            return nil,'readback-failed',1
+        end
         return target,'ready'
     end
     function m.setvolume(...) return fader(...) end
@@ -696,7 +708,7 @@ do
     load();run(8000);expect(fg)
     check(probes==0 and written==0,'audio access on load')
     local n,v=#sent,visualWrites
-    cmd('audio');last('music 61% / effects 87%')
+    cmd('audio');last('music 61% | effects 87%');lastRecord('AUDIO music 61% / effects 87% (local)')
     cmd('music');last('music 61%')
     cmd('effects');last('effects 87%')
     for _,bad in ipairs({'','101','-1','1.5','0.0','1e1','100%','-0','+4','false','9000',' 7','0x5'}) do
@@ -704,7 +716,7 @@ do
     end
     cmd('audio','50');cmd('audio','off');cmd('effects','50','more');cmd('music','reset','extra')
     cmd('music','61');cmd('effects','on');check(written==0 and #sent==n)
-    cmd('effects','50');last('87% -> 50% verified');mix(61,50)
+    cmd('effects','50');last('Effects: 50%');lastRecord('87% -> 50% verified');mix(61,50)
     cmd('music','35');cmd('music','OFF');mix(0,50)
     cmd('music','0');cmd('music','on');mix(35,50)
     check(written==4 and #sent==n and visualWrites==v,'channel isolation or redundant write')
@@ -743,7 +755,7 @@ do
     ev['outgoing chunk'](0x00D);mix(0,28);done(42)
     i.zoning=false;ev['incoming chunk'](0x00A);run(4000);expect(fg);mix(0,28)
     cmd('effects','54');cmd('stop');mix(0,28);done(42)
-    cmd('effects','off');last('AUTO READY');mix(0,28)
+    cmd('effects','off');last('until BattleDim is ready');mix(0,28)
     start(42);cmd('music','15');ev['outgoing chunk'](0x00E7,string.rep('\0',6)..string.char(3));mix(0,28);done(42)
 
     -- A crash leaves the marker on disk. No surprise volume increase on login.
@@ -772,4 +784,72 @@ do
     p.id=9876;cmd('audio','reset');mix(42,28);cmd('restore');done(42)
     check(line(9)=='clean' and line(10)=='clean')
     print('PASS 060 audio - original levels, mute/unmute, local only, no polling, alt-tab, profile, zone, stop, shutdown, recovery and menu edits')
+
+    levels[10],levels[9]=61,87
+    load();run(8000)
+    check(_addon.version=='0.6.1','unexpected Lua version')
+    local function plainNotice()
+        return (msg[#msg]:gsub('[\030\031].',''))
+    end
+    check(plainNotice()=='[BattleDim 0.6.1] Ready! Foreground: High | Background: Low','startup notice')
+    local startWrites,startProbes,ipc=written,probes,#sent
+    for _,alias in ipairs({'shush','mute','unmute','unshush'}) do
+        cmd(alias,'reset');last('without arguments')
+        ev['ipc message']('BattleDim:1:'..alias)
+    end
+    cmd('unmute');last('Not shushed')
+    i.menu_open=true;menu='gameplay';cmd('mute');last('close settings');i.menu_open=false
+    lose();run(2000);cmd('shush');last('in front');gain();run(2000)
+    check(written==startWrites and probes==startProbes,'bad arguments, IPC or background accessed audio')
+    cmd('music','35');cmd('effects','50')
+    local a,b=line(10),line(9)
+    cmd('ShUsH');mix(0,0);lastRecord('music 35% / effects 50%')
+    check(plainNotice()=='[BattleDim] Shhh... Music and sound effects muted.','mute notice')
+    cmd('audio');last('shushed');cmd('music','on');last('unmute first')
+    cmd('effects','reset');last('unmute first');mix(0,0)
+    local frozen=probes
+    lose();run(3000);cmd('unmute');gain();run(2500)
+    ev['ipc message']('BattleDim:1:medium');run(2500)
+    ev['ipc message']('BattleDim:1:high');run(2500)
+    check(probes==frozen,'implicit sound access while shushed')
+    cmd('mute');mix(35,50);lastRecord('AUDIO Sound back. Music 35% / effects 50% (local)')
+    check(plainNotice()=='[BattleDim] Sound restored! Music: 35% | Effects: 50%','restore notice')
+    check(line(10)==a and line(9)==b,'prior journals lost')
+    cmd('audio','reset');mix(61,87)
+    cmd('effects','off');local beforeShush=written
+    cmd('MUTE');mix(0,0);cmd('unshush');mix(61,0)
+    check(written==beforeShush+2,'rewrote silent fader')
+    cmd('effects','on');mix(61,87)
+    cmd('shush');cmd('shush');mix(61,87)
+    cmd('music','35');cmd('shush');cmd('audio','reset');mix(61,87)
+    cmd('unmute');last('Not shushed');check(line(10)=='clean' and line(9)=='clean')
+    cmd('shush');levels[9]=19;cmd('unmute');last('kept menu edits');mix(61,19)
+    cmd('audio','reset');mix(61,19)
+    put(9,'foreign');beforeShush=written;cmd('shush');last('AUDIO PENDING effects')
+    check(beforeShush==written and line(9)=='foreign','partial mute before validation')
+    put(9,'clean')
+    for _,fault in ipairs({'effects-switch','effects-readback'}) do
+        issue=fault;cmd('shush');last('Shush cancelled');mix(61,19);issue=nil
+        check(line(9)=='clean' and line(10)=='clean','failed pair left journals')
+    end
+    cmd('shush');issue='effects-switch';cmd('unmute');last('restore pending');mix(61,0)
+    levels[10]=34;issue=nil;cmd('unmute');mix(34,19)
+    cmd('shush');issue='readback';cmd('unmute');last('restore pending');mix(34,19)
+    issue=nil;cmd('unmute');mix(34,19)
+    cmd('music','33');cmd('mute');ev['outgoing chunk'](0x00D);mix(34,19)
+    ev['incoming chunk'](0x00A);run(4000);cmd('unmute');last('Not shushed')
+    cmd('shush');ev.unload();mix(34,19);done(42)
+    levels[9],levels[10]=0,0;load();run(8000);beforeShush=written
+    cmd('mute');cmd('shush');mix(0,0);cmd('shush')
+    ev['outgoing chunk'](0x00D);ev['incoming chunk'](0x00A);run(4000)
+    cmd('unmute');last('Not shushed')
+    check(written==beforeShush and #sent==ipc,'silent levels rewritten or audio was broadcast')
+    levels[9],levels[10]=56,87;cmd('effects','10');cmd('mute');mix(0,0)
+    queue={};load();run(8000);last('AUDIO PENDING');mix(0,0)
+    cmd('audio','reset');mix(87,56);cmd('mute');cmd('stop');mix(87,56);done(42)
+    check(line(9)=='clean' and line(10)=='clean')
+    local log=assert(io.open('data/6-9876-Aster.log','r'))
+    local raw=log:read('*a');log:close()
+    check(raw:find('AUDIO Shushed',1,true) and not raw:find('[\030\031]'),'plain text log')
+    print('PASS 061 local chat colors, shush toggle, off history, exact mix, two-channel rollback, retry, edits, zone, stop and recovery')
 end

@@ -2,6 +2,12 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Audio recovery](#audio-recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.6.1 · Shush and chat notices · January 1, 2027
+
+**Offline checks.** A simulated client restored a temporary 35% music / 50% effects mix after Shush, then recovered the original 61% / 87% with audio reset. Tests cover an already silent channel, two silent channels, menu edits, a failed second write, retrying an incomplete restore, zoning, stop, unload and recovery after interruption. In two rounds of 12 concurrent processes, each worker muted its own mix and recovered it after focus and profile switches. The Lua tests also check local chat mode 1, inline colors and the color reset. They cannot verify actual log placement or audible output.
+
+**In-game check on one Windower 4 client.** Imoq confirmed the sound changes and the colored notices in Window 2. The log shows music and effects going from 100% to 0% and returning to 100% twelve seconds later. Both audio recovery files were clean. We shortened the notices after this check. Offline tests verify the final wording and confirm that hexadecimal masks stay in the logs.
+
 ## 0.6.0 · Music and sound effects · January 1, 2027
 
 **In-game check on one Windower 4 client.** Both channels started at 100%. Imoq confirmed that the audible changes worked during play. The game reported music at 0% and then 100%, and sound effects at 25%. We switched away and back while effects were at 25%, then used `//bdim audio reset`. Both channels read back at 100% and both audio journals were clean. High in front and Low in the background continued to switch during this test. We tested audio restoration on zone changes and simultaneous use across multiple clients in simulations only.
@@ -22,7 +28,7 @@ A fresh install now follows the same startup path as a client that previously op
 
 Offline tests passed for a clean installation, login and reload, profile selections during startup, cancellation, old startup preferences, recovery and restoration on unload. A legacy activation command has no effect, including after a manual stop. Two rounds of 12 concurrent processes loaded the 0.4.3 DLL and simulated game state and profile delivery. The field results below are from earlier versions.
 
-To check in game, load BattleDim on a logged-in character and look for **AUTO READY**. Switch windows and check `//bdim status` in each. Unload normally and compare the character's settings with their original values. On a later login, verify that the single load line in `init.txt` starts switching.
+To check in game, load BattleDim on a logged-in character and look for **Ready!**. Switch windows and check `//bdim status` in each. Unload normally and compare the character's settings with their original values. On a later login, verify that the single load line in `init.txt` starts switching.
 
 ## 0.4.2 · Experimental background profiles · January 1, 2027
 
@@ -168,6 +174,8 @@ The DLL runs inside the game. A crash or a settings save while a profile is acti
 
 ### Audio recovery
 
+Shush keeps the pre-mute mix in memory for this session. If a restore is interrupted, return to the same window, close settings and run `//bdim unmute` again. A successful channel stays restored. To discard the temporary mix and return to the original levels, use `//bdim audio reset`. After a crash only the original levels are available for recovery.
+
 Each channel you adjust uses its own private recovery file ending in `.music.txt` or `.effects.txt`. **AUDIO PENDING** does not block graphics. With the same character in front and the menus closed, check `//bdim audio` and the original levels before using `//bdim audio reset`. An interrupted session never raises a volume automatically on login. If the live level differs from the saved target, recovery preserves that change. If a record is invalid, inspect the private log and the game's Config → Gameplay menu before taking further action.
 
 ## Diagnostic commands
@@ -179,6 +187,7 @@ These commands operate on the current client. You can play without using them.
 | `//bdim` or `//bdim status` | Check the local state. In automatic mode, compare the profile and settings with the last log entry. |
 | `//bdim restore` | Recover interrupted graphics settings. Follow [Recovery](#recovery) first. |
 | `//bdim audio` · `//bdim audio reset` | Check or restore sound levels in the current window. See [audio recovery](#audio-recovery). |
+| `//bdim shush` · `//bdim unmute` | Toggle silence or restore the saved mix in this window only. |
 | `//bdim menus` | Log changes in menu classes and menu/chat flags for up to 30 seconds. Repeat to stop. Chat text stays private. |
 | `//bdim focus` | While idle, observe one focus cycle without changing settings. |
 | `//bdim test` | While idle, filter only battle effects for one background cycle and restore them on return. |
@@ -190,6 +199,7 @@ Audio commands use only the current client. The profile commands use Windower IP
 Local diagnostic logging is enabled by default. BattleDim appends events to `data/<server>-<id>-<name>.log`. The corresponding `.txt` file is a recovery journal. Both stay local to the addon. The addon has no upload feature. If the folder is synced by another application, that application's settings still apply.
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
+- The **Ready!** chat notice shows the profile names. Its private `AUTO READY` log entry keeps the original, foreground and background Effects masks. In logs, `level` is the foreground profile and `bg` is the background profile.
 - `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. High uses `0x00000` or `0x20000`. Starting with 0.4.1, medium uses `0x1DC00` or `0x3DC00` to filter the six combinations of party or non-party players acting on monsters, party members or non-party players other than you. In Low, including the default background, the mask is `0x1FFFE` or `0x3FFFE`.
 - `AUDIO` records local volume queries, original levels, verified changes and restoration. A readback confirms the setting. Listening confirms the audible result.
 - `WEATHER requested` records a local shortcut. Look for `weather=1` (On) or `weather=0` (Off) in the next foreground verification. `weatherOverride` marks a temporary choice that differs from the active profile.

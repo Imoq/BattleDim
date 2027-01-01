@@ -310,7 +310,8 @@ local beforeInvalid=writes()
 for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
                      'BattleDim:1:stop','BattleDim:1:unknown','low','BattleDim:1:bg',
                      'BattleDim:1:bg:','BattleDim:1:bg:high:low','BattleDim:1:bg:stop',
-                     'BattleDim:2:bg:high','Other:1:bg:effects','BattleDim:1:music:0','BattleDim:1:effects:100','BattleDim:1:bg:medium extra'}) do
+                     'BattleDim:2:bg:high','Other:1:bg:effects','BattleDim:1:music:0','BattleDim:1:effects:100','BattleDim:1:bg:medium extra',
+                     'BattleDim:1:shush','BattleDim:1:mute','BattleDim:1:unmute'}) do
     emit('ipc message',bad)
     run(2)
     steady('ignore foreign or invalid IPC')
@@ -321,6 +322,8 @@ for k=1,#names do
     if front() then
         emit('addon command','music','off')
         emit('addon command','effects',tostring(5+slot))
+        emit('addon command','shush')
+        check(volumes[9]==0 and volumes[10]==0,'mute local effects only when music already silent')
     end
     broadcast('medium',medium)
     selectWindow(owner%#names+1)
@@ -343,7 +346,7 @@ for k=1,#names do
     broadcast('high',high)
 end
 checkJournal()
-check(soundWrites==2 and volumes[9]==slot+5 and volumes[10]==0,'local levels changed with focus or profiles')
+check(soundWrites==3 and volumes[9]==0 and volumes[10]==0,'shush changed with focus or profiles')
 table.sort(sent)
 check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:high,BattleDim:1:low,BattleDim:1:low,BattleDim:1:medium,BattleDim:1:medium',
       'each worker must originate each profile twice')
@@ -351,6 +354,10 @@ check(partialWrites>=2,'partial masks not exercised')
 -- Rotate so every worker originates each background mode and receives it
 -- on the other eleven turns. Keep the previously selected foreground.
 for k=1,#names do
+    if front() then
+        emit('addon command','unmute')
+        check(soundWrites==4 and volumes[9]==slot+5 and volumes[10]==0,'lost the client-specific pre-shush mix')
+    end
     broadcast('bg:effects',high,'effects')
     broadcast('bg:medium',high,'medium')
     broadcast('bg:high',high,'high')
@@ -376,7 +383,7 @@ broadcast('bg:effects',high,'effects')
 for _,zone in ipairs({33,291,247}) do
     emit('outgoing chunk',0x00D)
     baseline('pre-zone restore')
-    check(soundWrites==4 and volumes[9]==slot+60 and volumes[10]==slot+80,'restore local mix on zone')
+    check(soundWrites==6 and volumes[9]==slot+60 and volumes[10]==slot+80,'restore local mix on zone')
     local atZone=writes()
     i.zoning=true
     run(3)

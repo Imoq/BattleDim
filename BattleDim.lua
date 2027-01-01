@@ -2,7 +2,7 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.6.0'
+_addon.version='0.6.1'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
@@ -13,7 +13,14 @@ local native,session
 local boot
 local leaving=false
 local settle=0
-local function say(s) windower.add_to_chat(207,'BattleDim '.._addon.version..': '..s) end
+-- Local display only. Mode 1 follows the player's Say log window. Inline
+-- colors are independent of routing and never enter the diagnostic logs.
+local badge=string.char(0x1F,6)..'[BattleDim] '
+local versionBadge=string.char(0x1F,6)..'[BattleDim '.._addon.version..'] '
+local body,plain=string.char(0x1F,36),string.char(0x1E,1)
+local function say(s,versioned)
+    windower.add_to_chat(1,(versioned and versionBadge or badge)..body..s..plain)
+end
 local function fmt(v) return type(v)=='number' and ('0x%05X'):format(v) or '?' end
 local function valid(v) return type(v)=='number' and v>=0 and v<=0x3ffff and v==math.floor(v) end
 local function visible(v) return v>=0x20000 and 0x20000 or 0 end
@@ -94,6 +101,10 @@ local function level_label(c)
     if not c.quality then return '' end
     local temp=c.weather~=nil and (' weatherOverride='..c.weather) or ''
     return ' level='..c.quality..' bg='..c.background..temp
+end
+local profile_names={high='High',medium='Medium',low='Low',effects='Effects only'}
+local function profile_notice(c)
+    return 'Foreground: '..profile_names[c.quality]..' | Background: '..profile_names[c.background]
 end
 local function check_view(c,front)
     if not c.view then return true,false end
@@ -185,7 +196,8 @@ local function record(c,msg)
         end
     end)
 end
-local function report(c,msg) record(c,msg); say(msg) end
+-- Keep diagnostic records stable even when the notice is shorter.
+local function report(c,msg,notice) record(c,msg); say(notice or msg) end
 local function load_native()
     if native then return true end
     local prev=package.cpath
@@ -238,6 +250,7 @@ end
 -- calls from the focus timer or IPC. One small recovery file per used fader
 -- keeps a problem with one channel from blocking the other or the visuals.
 local channels={music=10,effects=9}
+local faders={'music','effects'}
 local function percent(n)
     return type(n)=='number' and n>=0 and n<=100 and math.floor(n)==n
 end
@@ -302,7 +315,8 @@ local function mix_reset(c,name,manual)
     return true,result
 end
 local function reset_audio(c,which,manual)
-    for _,name in ipairs({'music','effects'}) do
+    if not which then c.shush=nil end
+    for _,name in ipairs(faders) do
         if not which or name==which then
             local ok,done,reason=pcall(mix_reset,c,name,manual)
             if not ok or not done then
@@ -316,7 +330,7 @@ local function reset_audio(c,which,manual)
 end
 local function audio_summary(c,which)
     local out={}
-    for _,name in ipairs({'music','effects'}) do
+    for _,name in ipairs(faders) do
         if not which or name==which then
             local level,why=mix_level(channels[name])
             local value=level and level..'%' or 'unavailable ('..why..')'
@@ -333,11 +347,13 @@ local function audio_summary(c,which)
             out[#out+1]=name..' '..value
         end
     end
-    report(c,'AUDIO '..table.concat(out,' / ')..' (local)')
+    local state=c.shush and (c.shush.retry and 'restore pending' or 'shushed')
+    local suffix=state and ' ('..state..', //bdim unmute)'
+    report(c,'AUDIO '..table.concat(out,' / ')..(suffix or ' (local)'),
+        table.concat(out,' | ')..(suffix or ''))
 end
-local function set_audio(c,name,request)
-    local id=channels[name]
-    local current,reason=mix_level(id)
+local function audio_input(c,name)
+    local current,reason=mix_level(channels[name])
     if not current then return say('Audio unavailable - '..reason) end
     local f=mix_file(c,name)
     local s=read_note(f,true)
@@ -348,13 +364,23 @@ local function set_audio(c,name,request)
     if prev and prev.target~=current then
         return report(c,'AUDIO '..name..' changed externally. Use //bdim '..name..' reset to keep that level.')
     end
+    return {current=current,prev=prev,file=f,saved=s}
+end
+local function set_audio(c,name,request,pair)
+    local input=pair or audio_input(c,name)
+    if not input then return end
+    local current,prev,f,s=input.current,input.prev,input.file,input.saved
+    local id=channels[name]
     local target=request
     if request=='off' then target=0 end
     if request=='on' then
         target=current>0 and current or (prev and prev.last)
         if not target then return say('No previous nonzero '..name..' level. Choose a number from 1 to 100.') end
     end
-    if target==current then return audio_summary(c,name) end
+    if target==current then
+        if not pair then audio_summary(c,name) end
+        return true
+    end
     local base=prev and prev.base or current
     local st={base=base,before=current,target=target,last=current>0 and current or nil}
     st.saved=mix_tag(c,name,base,current,target)
@@ -377,13 +403,85 @@ local function set_audio(c,name,request)
         return report(c,'AUDIO PENDING '..name..' - '..tostring(why)..'. Check //bdim audio then //bdim '..name..' reset.')
     end
     st.before=nil -- only the verified level is ours during this session
-    report(c,('AUDIO %s %d%% -> %d%% verified (original %d%%, local)'):format(name,current,target,base))
+    local message=('AUDIO %s %d%% -> %d%% verified (original %d%%, local)'):format(name,current,target,base)
+    if pair then record(c,message)
+    else report(c,message,(name=='music' and 'Music: ' or 'Effects: ')..target..'%') end
+    return true
 end
+
+-- Restore the exact mix that preceded shush, including the old journal
+-- and the channel's own off/on history. The normal audio reset still
+-- reaches the original session levels. Keep the mute marker until verified.
+local function unshush_channel(c,name,input)
+    local st=c.mix and c.mix[name]
+    if st==input.prev then return true end -- already silent or never written
+    if not st or st.target~=0 or read_note(input.file,true)~=st.saved then return false end
+    local id=channels[name]
+    local live=mix_level(id)
+    if not live then return false end
+    if live==0 then
+        if not audio_ready(c) or native.setvolume(id,0,input.current)~=input.current then return false end
+    elseif live~=input.current then
+        -- The player moved this fader in the menu while muted.
+        if not mark(input.file,'clean') then return false end
+        c.mix[name]=nil
+        record(c,'AUDIO '..name..' kept external edit '..live)
+        return true,live
+    end
+    if not mark(input.file,input.saved) then return false end
+    c.mix[name]=input.prev
+    return true
+end
+local function unshush(c,rollback)
+    local saved=c.shush
+    local pending=false
+    for _,name in ipairs(faders) do
+        local input=saved[name]
+        if input then
+            local ok,done,edit=pcall(unshush_channel,c,name,input)
+            if ok and done then
+                if edit then saved.edited=true end
+                saved[name]=nil
+            else pending=true end
+        end
+    end
+    if pending then
+        saved.retry=true
+        return report(c,'AUDIO restore pending. Retry //bdim unmute in front or use //bdim audio reset.')
+    end
+    c.shush=nil
+    local result=rollback and 'Shush cancelled' or 'Sound back'
+    if saved.edited then result=result..' (kept menu edits)' end
+    local music,effects=mix_level(channels.music),mix_level(channels.effects)
+    if not music or not effects then return audio_summary(c) end
+    local notice=rollback and 'Shush cancelled.' or 'Sound restored!'
+    if saved.edited then notice=notice..' (kept menu edits)' end
+    report(c,('AUDIO %s. Music %d%% / effects %d%% (local)'):format(result,music,effects),
+        ('%s Music: %d%% | Effects: %d%%'):format(notice,music,effects))
+end
+local function shush(c,restoreOnly)
+    if c.shush then return unshush(c) end
+    if restoreOnly then return say('Not shushed. No change.') end
+    local saved={}
+    for _,name in ipairs(faders) do
+        saved[name]=audio_input(c,name)
+        if not saved[name] then return end
+    end
+    c.shush=saved
+    for _,name in ipairs(faders) do
+        local ok,done=pcall(set_audio,c,name,0,saved[name])
+        if not ok or not done then return unshush(c,true) end
+    end
+    report(c,('AUDIO Shushed. //bdim unmute brings back music %d%% / effects %d%% (local)'):
+        format(saved.music.current,saved.effects.current),'Shhh... Music and sound effects muted.')
+end
+local hush={shush=true,mute=true,unmute=true,unshush=true}
 local function audio_command(cmd,...)
     local arg=select(1,...)
     if type(arg)=='string' then arg=arg:lower() end
     local which=channels[cmd] and cmd or nil
     local level=type(arg)=='string' and arg:match('^%d%d?%d?$') and tonumber(arg)
+    if hush[cmd] and select('#',...)>0 then return say('Use //bdim '..cmd..' without arguments.') end
     if select('#',...)>1 or (arg~=nil and arg~='reset' and
         (not which or (arg~='on' and arg~='off' and not percent(level)))) then
         return say(which and ('Use //bdim '..cmd..' [0-100|off|on|reset]') or 'Use //bdim audio [reset]')
@@ -392,12 +490,17 @@ local function audio_command(cmd,...)
     if not c or not load_native() or not audio_ready(c) then
         return say('Audio needs the character in front. Finish zoning and close settings.')
     end
+    if hush[cmd] then
+        if c.mode~='auto' then return say('Wait until BattleDim is ready before changing audio.') end
+        return shush(c,cmd=='unmute' or cmd=='unshush')
+    end
     if arg==nil then return audio_summary(c,which) end
+    if c.shush and which then return say('Use //bdim unmute first, or //bdim audio reset for the original mix.') end
     if arg=='reset' then
         reset_audio(c,which,true)
         return audio_summary(c,which)
     end
-    if c.mode~='auto' then return say('Wait for AUTO READY before changing audio.') end
+    if c.mode~='auto' then return say('Wait until BattleDim is ready before changing audio.') end
     set_audio(c,which,level or arg)
 end
 
@@ -503,12 +606,13 @@ local function release(c,why)
     -- An unavailable diagnostic clock must never prevent restoration.
     if c.held then pcall(end_wait,c,why) end
     c.stable,c.last,c.active,c.verify,c.weather=nil,nil,nil,nil,nil
-    if c.mix then reset_audio(c,nil,false) end
+    if c.mix or c.shush then reset_audio(c,nil,false) end
     local ok,done,err=pcall(restore,c,why)
     if ok and done then return true end
     session=nil
-    report(c,'PENDING - '..tostring(ok and err or 'restore exception')..
-        '. Check Effects and Misc. Use //bdim restore on this character in front.')
+    local action='Check Effects and Misc. Use //bdim restore on this character in front.'
+    report(c,'PENDING - '..tostring(ok and err or 'restore exception')..'. '..action,
+        'PENDING - Settings could not be restored. '..action)
     return false
 end
 local function stop(why)
@@ -548,15 +652,16 @@ local function manual()
     if not valid(v) then say('Cannot read Effects. No change.');return end
     if menu_reason(i) then say('Close Effects, Misc. or the unidentified menu before recovery.');return end
     if not owned_effect(v,original,version) then
-        report(c,'BLOCKED - different setting '..fmt(v)..'. Saved original '..fmt(original)..
-            '. Original On rows (1-18) = '..positions(original)..'.');return
+        local rows='Original On rows (1-18) = '..positions(original)..'.'
+        report(c,'BLOCKED - different setting '..fmt(v)..'. Saved original '..fmt(original)..'. '..rows,
+            'BLOCKED - Effects changed. '..rows);return
     end
     if view then
         local ok,err=snapshot(c,view)
         if not ok then report(c,'BLOCKED - '..err..'. Original'..describe(view,true));return end
     end
     c.saved,c.original,c.expected=s,original,v
-    if release(c,'manual recovery') then say('RESTORED '..fmt(original)..' verified. Idle.') end
+    if release(c,'manual recovery') then say('Settings restored. Idle.') end
 end
 local function inspect(mode,loginKey)
     local c,i=identity()
@@ -565,7 +670,8 @@ local function inspect(mode,loginKey)
     if not load_native() then return end
     local v,why=native.probe()
     if not valid(v) or why~='ready' then
-        report(c,'BLOCKED - '..tostring(why)..' ['..native.summary()..']. No change.');return
+        report(c,'BLOCKED - '..tostring(why)..' ['..native.summary()..']. No change.',
+            'BLOCKED - Cannot verify Effects. No change. Check the BattleDim log.');return
     end
     if session then
         if session.key~=c.key then stop('character changed');return end
@@ -578,13 +684,15 @@ local function inspect(mode,loginKey)
             elseif reason then state='WAITING ('..reason..')'
             else state='WAITING (focus)' end
         end
-        local summary=session.mode:upper()..' '..state..' '..fmt(v)..' original '..fmt(session.original)..level_label(session)
+        local label=session.mode:upper()..' '..state
+        local summary=label..' '..fmt(v)..' original '..fmt(session.original)..level_label(session)
         if session.view then
             local live,whyView=read_view()
-            if not live then report(c,summary..' (unavailable '..whyView..')');return end
+            local notice=state..' | '..profile_notice(session)
+            if not live then report(c,summary..' (unavailable '..whyView..')',notice..' | Settings unavailable');return end
             record(c,summary..describe(live))
-            say(summary..describe(live,true))
-        else report(c,summary) end
+            say(notice..' |'..describe(live,true),true)
+        else report(c,summary,label) end
         return
     end
     local s=read_note(c)
@@ -602,11 +710,15 @@ local function inspect(mode,loginKey)
             record(c,'RESUME verified journal original '..fmt(base)..' current '..fmt(v)..describe(c.view))
             return c
         end
-        report(c,base and ('PENDING '..fmt(v)..' original '..fmt(base)..'. Bring forward and use //bdim restore.')
-            or 'BLOCKED - cannot verify journal. No change.');return
+        if base then
+            report(c,'PENDING '..fmt(v)..' original '..fmt(base)..'. Bring forward and use //bdim restore.',
+                'PENDING - Bring this window forward and use //bdim restore.')
+        else report(c,'BLOCKED - cannot verify journal. No change.') end
+        return
     end
     if not mode then
-        report(c,'READY '..fmt(v)..' ['..native.summary()..']. Idle. //lua reload BattleDim to restart.');return
+        report(c,'READY '..fmt(v)..' ['..native.summary()..']. Idle. //lua reload BattleDim to restart.',
+            'Idle. //lua reload BattleDim to restart.');return
     end
     if mode=='auto' then
         local ok,err=snapshot(c)
@@ -763,7 +875,7 @@ local function start(mode,loginKey,quality,background)
     local settings=mode=='auto' and (' front '..fmt(effect_target(c,true))..' back '..fmt(effect_target(c,false))..level_label(c)) or ''
     local ready=mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings
     record(c,ready..describe(c.view)..'. //bdim stop')
-    say(ready..'. //bdim stop')
+    say(mode=='auto' and ('Ready! '..profile_notice(c)) or (mode:upper()..' ready. //bdim stop'),true)
     if mode=='auto' then
         for name in pairs(channels) do
             local s=read_note(mix_file(c,name),true)
@@ -902,7 +1014,7 @@ listen('addon command',function(cmd,...)
     -- Old startup scripts may still send this, even during login or recovery.
     if cmd=='auto' then return end
     if cmd=='weather' then weather(...);return end
-    if channels[cmd] or cmd=='audio' then
+    if channels[cmd] or cmd=='audio' or hush[cmd] then
         if not pcall(audio_command,cmd,...) then
             report(session,'AUDIO error. Check //bdim audio and use //bdim audio reset.')
         end
@@ -937,7 +1049,7 @@ listen('addon command',function(cmd,...)
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | bg | weather | music | effects | audio | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | weather | music | effects | shush | unmute | audio | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
     local i=windower.ffxi.get_info()
