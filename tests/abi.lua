@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 package.cpath = './libs/?.dll'
-local m = require('_battledim041')
-assert(m.version == '0.4.1' and type(m.ms())=='number')
+local m = require('_battledim042')
+assert(m.version == '0.4.2' and type(m.ms())=='number')
 -- The test process has no game. No attempts to change settings.
 local allowed={self=true,other=true,none=true,unknown=true}
 local win,gui,changed=m.focus()
@@ -11,9 +11,10 @@ assert(a==nil and b=='no-ffxi',tostring(b))
 assert(m.menu()=='unknown')
 assert(m.summary()=='G0 S0 I0 P0')
 assert(type(m.apply)=='function' and type(m.show)=='function'
+       and type(m.bgshow)=='function' and type(m.bgpartial)=='function'
        and type(m.restore)=='function' and type(m.hide)=='function' and type(m.partial)=='function')
 print('PASS x86 LuaCore module load, clock, no-ffxi and exported interface')
-for _,fn in ipairs({m.apply,m.show,m.hide,m.partial,m.restore}) do
+for _,fn in ipairs({m.apply,m.show,m.hide,m.partial,m.bgshow,m.bgpartial,m.restore}) do
     for _,x in ipairs({false, '0', -1, 262144, 1.5, 0/0, math.huge}) do
         local v,e,called=fn(x)
         assert(v==nil and e=='invalid-original' and called==0)
@@ -37,9 +38,10 @@ local function failed(expected, fn, ...)
 end
 assert(type(m.visual)=='function' and type(m.front)=='function'
        and type(m.medium)=='function' and type(m.low)=='function'
+       and type(m.bghigh)=='function' and type(m.bgmedium)=='function'
        and type(m.back)=='function' and type(m.reset)=='function')
-local setters={m.front,m.medium,m.low,m.back,m.reset}
-for _,fn in ipairs({m.visual,m.front,m.medium,m.low,m.back,m.reset}) do
+local setters={m.front,m.medium,m.low,m.back,m.bghigh,m.bgmedium,m.reset}
+for _,fn in ipairs({m.visual,m.front,m.medium,m.low,m.back,m.bghigh,m.bgmedium,m.reset}) do
     failed('invalid-id',fn)
     for _,key in ipairs({false,'58',0,57,59,61,65,146,199,201,58.5,-1,math.huge,0/0}) do
         failed('invalid-id',fn,key,0,0)
@@ -70,4 +72,4 @@ for _,fn in ipairs(setters) do
     failed('no-ffxi',fn,62,25,13)
     failed('invalid-expected',fn,62,25,12)
 end
-print('PASS visual ABI - high, medium, low, background, blur, model 51 restore and no game')
+print('PASS visual ABI - high, medium and low in both focus states, blur, model 51 restore and no game')

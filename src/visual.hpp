@@ -10,7 +10,7 @@ struct Setting {
     int key, low, high, initial, front, medium, back;
     constexpr bool contains(int x) const { return x>=low && x<=high; }
 };
-// Low in front shares the background targets. Preserve 51 for a user's
+// Low in front shares the default background targets. Preserve 51 for a user's
 // original model limit, but use the documented /localsettings maximum of 50.
 inline constexpr Setting settings[] = {
     // key, min, max, default, high, medium, low/background
@@ -47,6 +47,7 @@ inline const char* action(effects::Api& api,effects::Mode op,int key,int& value,
     if (!item) return "invalid-id";
     if (op==Mode::probe) return read(api,*item,value);
     if (op!=Mode::show && op!=Mode::medium && op!=Mode::low &&
+        op!=Mode::backHigh && op!=Mode::backMedium &&
         op!=Mode::apply && op!=Mode::restore) return "invalid-operation";
     if (!item->contains(original)) return "invalid-original";
     if (expected!=original && expected!=item->front && expected!=item->medium &&
@@ -56,8 +57,9 @@ inline const char* action(effects::Api& api,effects::Mode op,int key,int& value,
     if (op!=Mode::restore && focus!=effects::requiredFocus(op)) return "focus-changed";
     if (op==Mode::restore && value==original) return nullptr;
     if (value!=expected) return "value-conflict";
-    const int target=op==Mode::restore ? original : op==Mode::show ? item->front :
-                     op==Mode::medium ? item->medium : item->back;
+    const int target=op==Mode::restore ? original :
+                     (op==Mode::show || op==Mode::backHigh) ? item->front :
+                     (op==Mode::medium || op==Mode::backMedium) ? item->medium : item->back;
     if (value==target) return nullptr;
     called=true;
     const int ret=api.set(item->key,target);

@@ -2,6 +2,39 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.4.2 · Experimental background profiles · January 1, 2027
+
+### Apollyon SW3
+
+We tried three profiles in sequence on the same floor of Limbus with **12 Windower 4 clients**. The same client led all three tests. We verified the active settings in all 12 BattleDim logs. XIris 1.0.21 (diagnostic build for [#393](https://github.com/KraturLabs/XIris/issues/393)) kept the same background limits throughout, up to 15 game updates and one rendered frame per second.
+
+| Measurement | A · High / High | B · High / Low | C · Low / Low |
+| --- | ---: | ---: | ---: |
+| Duration | 5m 25s | 5m | 5m |
+| CPU, entire system | 97.35% | 96.51% | 96.44% |
+| CPU, all 12 game processes | 66.34% | 65.04% | 63.79% |
+| CPU, 11 background processes | 57.83% | 56.53% | 55.13% |
+| Game updates/s per background client | 9.71 | 10.75 | 10.66 |
+| Frames of 250 ms or longer per background client per minute | 34.17 | 23.93 | 29.24 |
+| Estimated FPS while the lead client had focus | 14.64 | 13.81 | 19.12 |
+| GPU usage, entire system | 37.3% | 34.3% | 35.7% |
+
+The first profile in each column is the foreground choice. The second is the background choice. **All 11 background clients updated faster in B than in A.** Their mean update rate rose 10.8% and they logged 30% fewer long frames per minute. Their combined CPU use dropped 1.30 percentage points. Imoq found movement difficult in A. B felt playable even though the foreground FPS average dipped. C felt smoothest with battle effects filtered.
+
+We ran one pass per profile pair with BattleDim active throughout. Combat varied considerably. The median client recorded 174, 104 and 100 enemy actions per minute, respectively. During the first complete 30-second CPU sample in A and B, enemy activity was closer (176.5 vs. 166 actions). Background CPU use was 57.13% vs. 57.03% and the clients averaged 8.23 vs. 9.77 updates/s. These observations cover the whole profile, including shadows, models, clipping, footsteps, animation rate and auras. They cannot isolate the effect filters or establish a repeatable CPU saving.
+
+CPU percentages use the entire machine as the denominator. We averaged 10, 9 and 9 complete intervals of about 30 seconds. We estimated update rates from XIris frame counters, interpolating at interval boundaries and excluding brief focus losses from foreground FPS. Background clients still drew about one frame per second. The rates measure game updates, not input or network latency.
+
+### Coverage and checks
+
+Offline testing covered both focus states, all 262,144 initial Effects masks, the six visual settings, exact recovery, ordinary and pending startup, and two simulated groups of 12 clients. Each client took turns sending the four background choices. The test host loads the x86 DLL using LuaCore. Game interaction and IPC delivery are simulated in these tests. The SW3 comparison above covered High and Low. The independent `bg medium` and `bg effects` options still need in-game testing.
+
+With automatic mode active in every client, check a normal High foreground and Low background. Select `//bdim bg high` from the active window. Verify the other windows reach High without a focus change. Switch windows and check both roles. Repeat with `bg medium`, then `bg effects`. With `bg effects`, expect the High effects mask and all six Low visual values. Switch back with `//bdim bg low`. To check the emergency shortcut, select `bg high`, use `//bdim low` and verify both sides are Low. Return to `//bdim high` for normal play.
+
+For a comparison, keep High in front throughout. Compare `bg low` against `bg effects` to isolate battle filters or against `bg high` to include all visual options. Confirm the actual target in each log. Start each sample after the transition, use equal combat windows and exclude zoning and idle time. Encounter density, focus changes, model loading, prior activity and other software can all affect results. Keep the order and event markers, and reverse the order on a repeat when feasible.
+
+Recovery uses the same 041 format. It stores the original settings independently of active profiles. Check the original values after stopping or unloading.
+
 ## 0.4.1 · December 30, 2026
 
 ### In-game results
@@ -57,7 +90,7 @@ These checks tell us which settings FFXI reported. They cannot tell us whether e
 
 `//bdim status` shows named shadow and footstep settings. Logs keep the native values.
 
-| Log field | FFXI setting | High | Medium | Low or background |
+| Log field | FFXI setting | High | Medium | Low or default background |
 | --- | --- | ---: | ---: | ---: |
 | shadow | Shadows | 2 (High) | 0 (Normal) | 1 (Off) |
 | models | Character Models Displayed | 50 | 38 | 25 |
@@ -127,8 +160,8 @@ The profile commands use Windower IPC. A local profile command can start an idle
 Local diagnostic logging is enabled by default. BattleDim appends events to `data/<server>-<id>-<name>.log`. The corresponding `.txt` file is a recovery journal. Both stay local to the addon. The addon has no upload feature. If the folder is synced by another application, that application's settings still apply.
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
-- `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. High uses `0x00000` or `0x20000`. Starting with 0.4.1, medium uses `0x1DC00` or `0x3DC00` to filter the six combinations of party or non-party players acting on monsters, party members or non-party players other than you. In low and all background windows the mask is `0x1FFFE` or `0x3FFFE`.
-- `PROFILE requested` records the level and its origin. A background client stays at minimum, so a new request may require no writes. Check `level=` and the actual settings on the next foreground verification.
+- `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. High uses `0x00000` or `0x20000`. Starting with 0.4.1, medium uses `0x1DC00` or `0x3DC00` to filter the six combinations of party or non-party players acting on monsters, party members or non-party players other than you. In Low, including the default background, the mask is `0x1FFFE` or `0x3FFFE`.
+- `PROFILE requested` includes the foreground level, background choice, origin and command scope. Check the values on the affected side after a switch. A change to the opposite side or a repeated request can leave all current settings unchanged.
 - `WAIT` means a requested change was deferred. Use the next verification to establish which mask was actually applied. A wait alone cannot establish why another client slowed down.
 - `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](#recovery) cover interrupted sessions.
 - `G2 S1 I1 P2` describes the matched configuration layout. These are counts of native lookup matches, unrelated to the number of effects, frames or live writes.
@@ -166,7 +199,7 @@ From the repository root, adjust the Windower path and run
 
 The build runs [offline tests](#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
 
-For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim041.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
+For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim042.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
 
 ## Offline tests
 

@@ -32,7 +32,7 @@ local function run(ms)
         check(#queue<6,'runaway timers')
     end
 end
-local function cmd(k) ev['addon command'](k) end
+local function cmd(...) ev['addon command'](...) end
 local function lose() front=false;ev['lose focus']() end
 local function gain() front=true;ev['gain focus']() end
 local function done(x)
@@ -49,7 +49,7 @@ local function start(base,behind)
     check(mask==target,'not active')
     if target~=base then check(read():find('pending 041 ',1,true),'missing journal') end
 end
-local m={version='0.4.1',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.4.2',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -77,13 +77,13 @@ function m.visual(id)
     if live[id]==nil then fail('not whitelisted') end
     return live[id],'ready'
 end
-local function edit(id,base,before,desired)
+local function edit(id,base,before,desired,wantFront)
     local journal=read()
     local legacyReset=desired==original and id~=200 and journal:find('pending 030 6-9876-Aster ',1,true)
     if p.id~=9876 or p.name~='Aster' or i.server~=6 or live[id]~=before
         or not (legacyReset or journal:find('pending 041 6-9876-Aster ',1,true)) then fail('visual ownership') end
     if desired~=original then
-        if (front and desired~=fg and desired~=low and desired~=med) or (not front and desired~=bg) or i.zoning
+        if front~=wantFront or i.zoning
             or (i.menu_open and menu~='other') then fail('unsafe visual switch') end
         if fault=='race' and id==62 then return nil,'focus-changed',0 end
     end
@@ -96,10 +96,12 @@ local function edit(id,base,before,desired)
     end
     return live[id],'ready'
 end
-function m.front(id,base,before) return edit(id,base,before,fg) end
-function m.medium(id,base,before) return edit(id,base,before,med) end
-function m.low(id,base,before) return edit(id,base,before,low) end
-function m.back(id,base,before) return edit(id,base,before,bg) end
+function m.front(id,base,before) return edit(id,base,before,fg,true) end
+function m.medium(id,base,before) return edit(id,base,before,med,true) end
+function m.low(id,base,before) return edit(id,base,before,low,true) end
+function m.back(id,base,before) return edit(id,base,before,bg,false) end
+function m.bghigh(id,base,before) return edit(id,base,before,fg,false) end
+function m.bgmedium(id,base,before) return edit(id,base,before,med,false) end
 function m.reset(id,base,before) return edit(id,base,before,original) end
 local function set(v,expected,wantFront,hide,selective)
     if front~=wantFront or (i.menu_open and menu~='other') or not i.logged_in or i.zoning
@@ -107,16 +109,18 @@ local function set(v,expected,wantFront,hide,selective)
         or i.server~=6 or p.id~=9876 or mask~=expected then fail('unsafe application') end
     if mode=='race' then return nil,'focus-changed',0 end
     if mode=='refuse' then return nil,'value-conflict',0 end
-    if front and not hide then shows=shows+1;mask=selective and partial(v) or visible(v)
+    if not hide then shows=shows+1;mask=selective and partial(v) or visible(v)
     else applies=applies+1;mask=dim(v) end
     if mode=='throw' then error('setter exception') end
     if mode=='readback' then return nil,'readback-failed',1 end
     return mask,'ready'
 end
-function m.apply(v,expected) return set(v,expected,false) end
+function m.apply(v,expected) return set(v,expected,false,true) end
 function m.hide(v,expected) return set(v,expected,true,true) end
 function m.show(v,expected) return set(v,expected,true) end
 function m.partial(v,expected) return set(v,expected,true,false,true) end
+function m.bgshow(v,expected) return set(v,expected,false,false) end
+function m.bgpartial(v,expected) return set(v,expected,false,false,true) end
 function m.restore(v,expected)
     if p.id~=9876 or p.name~='Aster' or i.server~=6 then fail('restored into wrong client') end
     if mode=='blocked' then return nil,'cannot restore',0 end
@@ -124,7 +128,7 @@ function m.restore(v,expected)
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim041=m
+package.loaded._battledim042=m
 local sent={}
 windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
@@ -402,6 +406,60 @@ do
     end
     print('PASS partial mask, camera, blur, last setter failure, foreign edits and legacy 030 restore')
 end
+-- Keep one baseline while changing the two sides independently. A received
+-- command must neither broadcast again nor reactivate an idle client.
+do
+    local function receive(level) ev['ipc message']('BattleDim:1:bg:'..level) end
+    local function total() return visualWrites+shows+applies+restores end
+    local base=0x2002A
+    local count=#sent
+    front,mask=true,base
+    receive('high');cmd('bg');cmd('bg','high','extra');cmd('bg','restore');run(2500)
+    check(#sent==count,'invalid background command broadcast');done(base);expect(original)
+    cmd('bg','EFFECTS');run(2500)
+    check(mask==visible(base) and #sent==count+1 and sent[#sent]=='BattleDim:1:bg:effects')
+    expect(fg);cmd('status');last('level=high bg=effects')
+    local saved=read()
+    local pos=#diagnostics()
+    lose();run(2500);expect(bg);check(mask==visible(base))
+    local log=diagnostics():sub(pos+1)
+    check(log:find('BACKGROUND verified 0x20000',1,true) and log:find('level=high bg=effects',1,true),
+        'background effects verification missing')
+    local n=total()
+    receive('effects');run(3000);check(total()==n,'duplicate command rewrote settings')
+    receive('low');run(2500);expect(bg)
+    check(mask==dim(base) and total()==n+1,'effects comparison must change only the mask')
+    receive('effects');run(2500);expect(bg)
+    check(mask==visible(base) and total()==n+2,'reverse effects comparison changed other settings')
+    i.menu_open,menu=true,'misc2'
+    receive('high');run(2500);receive('medium');run(2500)
+    cmd('status');last('WAITING (misc2)');expect(bg);check(total()==n+2)
+    i.menu_open=false;run(2500);expect(med);check(mask==partial(base))
+    cmd('status');last('level=high bg=medium')
+    check(#sent==count+1 and read()==saved,'IPC echo or journal rewrite')
+    gain();run(1000);expect(fg);check(mask==visible(base))
+    cmd('medium');run(1000);expect(med)
+    n=total();lose();run(2500);expect(med)
+    check(total()==n,'identical profiles on a switch')
+    receive('high');run(2500);expect(fg)
+    check(mask==visible(base) and read()==saved)
+    check(diagnostics():sub(pos+1):find('level=medium bg=high source=ipc scope=background',1,true))
+    ev['outgoing chunk'](0x00D);done(base);expect(original)
+    ev['incoming chunk'](0x00A);run(5000);expect(fg);check(mask==visible(base))
+    gain();run(1000);expect(med);check(mask==partial(base))
+    cmd('low');run(1000);cmd('status');last('level=low bg=low')
+    cmd('bg','high');run(1000);expect(low);lose();run(2500);expect(fg)
+    ev['ipc message']('BattleDim:1:low');run(2500)
+    expect(bg);check(mask==dim(base) and read()==saved,'second low did not clear background override')
+    receive('medium');run(2500);expect(med)
+    queue={};front=true;load();last('PENDING');cmd('restore');done(base);expect(original)
+    start(base,true);expect(bg);cmd('status');last('level=high bg=low')
+    fault='blur-write';receive('high');run(2500);last('STOP');fault=nil;done(base);expect(original)
+    gain();cmd('test');n=#sent;cmd('bg','high');receive('medium');run(1000)
+    lose();run(2500);expect(original);check(mask==dim(base) and #sent==n,'diagnostic overridden')
+    gain();done(base);expect(original)
+    print('PASS 042 independent backgrounds, Effects-only comparison, IPC, menu, zones, emergency low and recovery')
+end
 -- Private login opt-in. This sandbox is isolated from all real clients.
 local cfg=assert(io.open('data/autostart.txt','w'));cfg:write('auto\n');cfg:close()
 local function journal(v)
@@ -410,6 +468,24 @@ end
 local function logout_request(kind,injected,blocked)
     local chunk=string.rep('\0',6)..string.char(kind)..'\0'
     ev['outgoing chunk'](0x0e7,chunk,chunk,injected,blocked)
+end
+-- Pending local autostart accepts both choices without starting a second
+-- session. Stopping or reloading drops the temporary background choice.
+do
+    mask,front,i.logged_in=42,false,true
+    load()
+    ev['ipc message']('BattleDim:1:bg:medium')
+    ev['ipc message']('BattleDim:1:high')
+    run(8000);expect(med);check(mask==partial(42),'background choice lost at startup')
+    cmd('status');last('level=high bg=medium')
+    ev.unload();done(42);expect(original)
+    load();cmd('bg','high');cmd('low');run(8000)
+    cmd('status');last('level=low bg=low');expect(bg);check(mask==dim(42))
+    cmd('stop');done(42);expect(original)
+    cmd('bg','effects');run(2000)
+    cmd('status');last('level=high bg=effects');expect(bg);check(mask==visible(42))
+    ev.unload();done(42);expect(original)
+    print('PASS 042 pending startup, emergency reset, local effects start and unload')
 end
 mask=42;front=false;i.logged_in=false
 load();run(6000);done(42)
@@ -445,7 +521,7 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.4.1 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.4.2 local - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
 mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
 load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
 ev.unload();expect(original);done(0)

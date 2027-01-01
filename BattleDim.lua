@@ -2,11 +2,11 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.4.1'
+_addon.version='0.4.2'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
-local native_version='0.4.1'
+local native_version='0.4.2'
 local root=windower.addon_path..'data/'
 local native,session
 -- Local opt-in. A startup belongs to a single login, never to a zone.
@@ -71,33 +71,48 @@ local function snapshot(c,base)
     end
     return true
 end
-local function view_target(o,front,quality)
-    if not front or quality=='low' then return o.back end
-    return quality=='medium' and o.medium or o.front
+-- Only AUTO owns a background choice. Tests still filter Effects for one cycle.
+-- The 'effects' control leaves all six non-Effects options at minimum.
+local function profile(c,front)
+    if front then return c.quality end
+    return c.background or 'low'
+end
+local function view_target(o,level)
+    if level=='high' then return o.front end
+    if level=='medium' then return o.medium end
+    return o.back
 end
 local function effect_target(c,front)
-    if not front or c.quality=='low' then return dim(c.original) end
-    return c.quality=='medium' and partial(c.original) or visible(c.original)
+    local level=profile(c,front)
+    if level=='high' or level=='effects' then return visible(c.original) end
+    if level=='medium' then return partial(c.original) end
+    return dim(c.original)
 end
 local function level_label(c)
-    return c.quality and ' level='..c.quality or ''
+    return c.quality and (' level='..c.quality..' bg='..c.background) or ''
 end
 local function check_view(c,front)
     if not c.view then return true,false end
     local t,err=read_view()
     if not t then return false,err end
     local different=false
+    local level=profile(c,front)
     for n,o in ipairs(options) do
         if t[n]~=c.current[n] then return false,o.name..' changed to '..t[n] end
-        if t[n]~=view_target(o,front,c.quality) then different=true end
+        if t[n]~=view_target(o,level) then different=true end
     end
     return true,different
 end
 local function set_view(c,front)
-    local fn=not front and native.back or c.quality=='medium' and native.medium
-        or c.quality=='low' and native.low or native.front
+    local level=profile(c,front)
+    local fn
+    if front then
+        fn=level=='high' and native.front or level=='medium' and native.medium or native.low
+    else
+        fn=level=='high' and native.bghigh or level=='medium' and native.bgmedium or native.back
+    end
     for n,o in ipairs(options) do
-        local target=view_target(o,front,c.quality)
+        local target=view_target(o,level)
         if c.current[n]~=target then
             c.tryIndex,c.tryValue=n,target
             local v,why,called=fn(o.id,c.view[n],c.current[n])
@@ -166,7 +181,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim041')
+    local ok,m=pcall(require,'_battledim042')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -457,8 +472,13 @@ local function switch(c,front,state)
         c.active=nil
     end
     if target~=v then
-        local fn=not front and native.apply or c.quality=='low' and native.hide
-            or c.quality=='medium' and native.partial or native.show
+        local level=profile(c,front)
+        local fn
+        if front then
+            fn=level=='high' and native.show or level=='medium' and native.partial or native.hide
+        else
+            fn=level=='low' and native.apply or level=='medium' and native.bgpartial or native.bgshow
+        end
         c.attempt=target
         local after,reason,called=fn(c.original,c.expected)
         if after~=target then
@@ -543,12 +563,15 @@ local function schedule(c)
         if session==c and not pcall(schedule,c) then stop('scheduler error') end
     end, c.active=='BACKGROUND' and 0.5 or 0.25)
 end
-local function start(mode,loginKey,quality)
+local function start(mode,loginKey,quality,background)
     local c=inspect(mode,loginKey)
     if not c then return end
-    c.quality=mode=='auto' and (quality or 'high') or nil
+    if mode=='auto' then
+        c.quality=quality or 'high'
+        c.background=background or 'low'
+    end
     session=c
-    local settings=mode=='auto' and (' front '..fmt(effect_target(c,true))..' back '..fmt(dim(c.original))..level_label(c)) or ''
+    local settings=mode=='auto' and (' front '..fmt(effect_target(c,true))..' back '..fmt(effect_target(c,false))..level_label(c)) or ''
     local ready=mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings
     record(c,ready..describe(c.view)..'. //bdim stop')
     say(ready..'. //bdim stop')
@@ -566,8 +589,8 @@ local function queue_login(name)
         if ok and c and usable(i) and (not name or name=='' or name==c.name) then
             if key==c.key and zone==i.zone then
                 boot=nil
-                record(c,'STARTUP 0.4.1 local - stable login')
-                local good=pcall(start,'auto',key,token.quality)
+                record(c,'STARTUP '.._addon.version..' local - stable login')
+                local good=pcall(start,'auto',key,token.quality,token.background)
                 if not good then
                     if session then stop('startup error') end
                     report(c,'BLOCKED - startup error. Check //bdim status.')
@@ -606,40 +629,68 @@ end
 -- IPC carries only a profile choice. Never forward a received message,
 -- execute commands from a peer, or restart an explicitly stopped client.
 local wire={high='BattleDim:1:high',medium='BattleDim:1:medium',low='BattleDim:1:low'}
-local profiles={}
+local bgwire={high='BattleDim:1:bg:high',medium='BattleDim:1:bg:medium',
+    low='BattleDim:1:bg:low',effects='BattleDim:1:bg:effects'}
+local profiles,backgrounds={},{}
 for level,message in pairs(wire) do profiles[message]=level end
-local function choose(level,remote)
+for level,message in pairs(bgwire) do backgrounds[message]=level end
+
+-- A normal High or Medium request only changes the active window. Low is
+-- the emergency shortcut and clears any background override, even on repeat.
+local function select_profile(c,level,back)
+    if back then c.background=level
+    else
+        c.quality=level
+        if level=='low' then c.background='low' end
+    end
+end
+local function choose(level,back,remote)
     local c=session
     if not c then
-        if boot then boot.quality=level
-        elseif not remote then start('auto',nil,level) end
+        if boot then select_profile(boot,level,back)
+        elseif not remote then
+            local initial={}
+            select_profile(initial,level,back)
+            start('auto',nil,initial.quality,initial.background)
+        end
         return
     end
-    if c.mode~='auto' then
-        if not remote then say('Finish the diagnostic first. //bdim stop') end
-        return
+    if c.mode~='auto' then return end
+    local prevFront,prevBack=c.quality,c.background
+    select_profile(c,level,back)
+    record(c,'PROFILE requested'..level_label(c)..' source='..(remote and 'ipc' or 'local')..
+        ' scope='..(back and 'background' or 'foreground'))
+    if prevFront==c.quality and prevBack==c.background then return end
+    -- Invalidate only the affected side. A pending transition reads the
+    -- newest choice after the existing menu, zone and stable-focus checks.
+    if (c.active=='FOREGROUND' and prevFront~=c.quality) or
+       (c.active=='BACKGROUND' and prevBack~=c.background) then
+        c.active,c.stable,c.last=nil,nil,nil
     end
-    record(c,'PROFILE requested level='..level..' source='..(remote and 'ipc' or 'local'))
-    if c.quality==level then return end
-    c.quality=level
-    -- Background is identical across levels. Reevaluate an active window
-    -- through the regular menu/focus checks, keeping the original snapshot.
-    if c.active=='FOREGROUND' then c.active=nil end
     if not c.active then poll(c) end
 end
 listen('ipc message',function(message)
-    local level=profiles[message]
-    if level then choose(level,true) end
+    if profiles[message] then choose(profiles[message],false,true)
+    elseif backgrounds[message] then choose(backgrounds[message],true,true) end
 end)
 listen('addon command',function(cmd,...)
     cmd=(cmd or 'status'):lower()
-    if wire[cmd] then
-        if select('#',...)>0 then say('Use //bdim high | medium | low');return end
+    if wire[cmd] or cmd=='bg' then
+        local back=cmd=='bg'
+        local level=cmd
+        if back then
+            level=select(1,...)
+            if type(level)=='string' then level=level:lower() end
+            if select('#',...)~=1 or not bgwire[level] then
+                say('Use //bdim bg high | medium | effects | low');return
+            end
+        elseif select('#',...)>0 then say('Use //bdim high | medium | low');return end
         if session and session.mode~='auto' then say('Finish the diagnostic first. //bdim stop');return end
-        choose(cmd,false)
+        choose(level,back,false)
         if not boot and (not session or session.mode~='auto') then return end
-        local sent,result=pcall(windower.send_ipc_message,wire[cmd])
-        say('Profile '..cmd..(sent and result~=false and ' sent to AUTO clients.' or ' local only. IPC failed.'))
+        local sent,result=pcall(windower.send_ipc_message,back and bgwire[level] or wire[level])
+        say((back and 'Background ' or 'Profile ')..level..
+            (sent and result~=false and ' sent to AUTO clients.' or ' local only. IPC failed.'))
         return
     end
     if cmd=='auto' or cmd=='test' or cmd=='focus' or cmd=='stop' or cmd=='restore' then boot=nil end
@@ -649,7 +700,7 @@ listen('addon command',function(cmd,...)
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | auto | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | auto | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
     local f=io.open(root..'autostart.txt','r')

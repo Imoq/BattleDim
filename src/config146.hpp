@@ -136,11 +136,10 @@ inline Focus whichWindow() {
     if(!h || !GetWindowThreadProcessId(h,&pid) || !pid) return Focus::unknown;
     return pid==GetCurrentProcessId()?Focus::front:Focus::back;
 }
-// Low quality in front still requires real foreground focus. Keep its
-// operations distinct from the per-window background operations.
-enum class Mode { probe, apply, show, restore, hide, partial, medium, low };
+// Equal targets in front and behind still require distinct focus checks.
+enum class Mode { probe, apply, show, restore, hide, partial, medium, low, backHigh, backMedium };
 constexpr Focus requiredFocus(Mode op) {
-    if (op==Mode::apply) return Focus::back;
+    if (op==Mode::apply || op==Mode::backHigh || op==Mode::backMedium) return Focus::back;
     if (op==Mode::show || op==Mode::hide || op==Mode::partial || op==Mode::medium || op==Mode::low) return Focus::front;
     return Focus::unknown;
 }
@@ -150,6 +149,7 @@ constexpr int visible(int original) { return original & camera; }
 inline const char* action(Api& api,Mode op,int& value,Focus focus,int original,int expected,bool* called=nullptr) {
     if (called) *called=false;
     if (op!=Mode::probe && op!=Mode::show && op!=Mode::hide && op!=Mode::partial &&
+        op!=Mode::backHigh && op!=Mode::backMedium &&
         op!=Mode::apply && op!=Mode::restore) return "invalid-operation";
     auto error=read(api,value);
     if (error || op==Mode::probe) return error;
@@ -160,8 +160,9 @@ inline const char* action(Api& api,Mode op,int& value,Focus focus,int original,i
     if (op!=Mode::restore && focus!=requiredFocus(op)) return "focus-changed";
     if (op==Mode::restore && value==original) return nullptr;
     if (value!=expected) return "value-conflict";
-    const int wanted=op==Mode::restore ? original : op==Mode::show ? visible(original) :
-                     op==Mode::partial ? partial(original) : dim(original);
+    const int wanted=op==Mode::restore ? original :
+                     (op==Mode::show || op==Mode::backHigh) ? visible(original) :
+                     (op==Mode::partial || op==Mode::backMedium) ? partial(original) : dim(original);
     if (value==wanted) return nullptr;
     if (called) *called=true;
     const int ret=api.set(id,wanted);

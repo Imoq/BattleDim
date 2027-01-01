@@ -4,11 +4,12 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim041')
+local real=require('_battledim042')
 local result,reason=real.probe()
-assert(real.version=='0.4.1' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.4.2' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
-for _,name in ipairs({'visual','front','back','reset','medium','low','hide','partial'}) do assert(type(real[name])=='function',name) end
+for _,name in ipairs({'visual','front','back','reset','medium','low','hide','partial',
+                     'bgshow','bgpartial','bghigh','bgmedium'}) do assert(type(real[name])=='function',name) end
 assert(type(real.ms())=='number' and type(real.focus())=='string')
 local names={}
 for n=1,12 do names[n]='Player'..string.char(64+n) end
@@ -55,7 +56,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.4.1',ms=function() return clock end}
+local m={version='0.4.2',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -75,8 +76,8 @@ local function set(base,expected,target,kind)
         end
     end
     if mask~=target then
-        if kind=='show' then shown=shown+1
-        elseif kind=='partial' then partialWrites=partialWrites+1
+        if kind=='show' or kind=='bgshow' then shown=shown+1
+        elseif kind=='partial' or kind=='bgpartial' then partialWrites=partialWrites+1
         elseif kind=='apply' or kind=='hide' then applied=applied+1
         else restored=restored+1 end
         mask=target
@@ -87,6 +88,8 @@ function m.apply(base,expected) return set(base,expected,filtered,'apply') end
 function m.hide(base,expected) return set(base,expected,filtered,'hide') end
 function m.show(base,expected) return set(base,expected,visible,'show') end
 function m.partial(base,expected) return set(base,expected,partial,'partial') end
+function m.bgshow(base,expected) return set(base,expected,visible,'bgshow') end
+function m.bgpartial(base,expected) return set(base,expected,partial,'bgpartial') end
 function m.restore(base,expected) return set(base,expected,original,'restore') end
 function m.visual(id)
     if current[id]==nil then return fail('unexpected setting '..tostring(id)) end
@@ -107,8 +110,10 @@ function m.front(id,base,expected) return setVisual(id,base,expected,high,true) 
 function m.medium(id,base,expected) return setVisual(id,base,expected,medium,true) end
 function m.low(id,base,expected) return setVisual(id,base,expected,low,true) end
 function m.back(id,base,expected) return setVisual(id,base,expected,low,false) end
+function m.bghigh(id,base,expected) return setVisual(id,base,expected,high,false) end
+function m.bgmedium(id,base,expected) return setVisual(id,base,expected,medium,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
-package.loaded._battledim041=m
+package.loaded._battledim042=m
 local sent={}
 _addon={}
 windower={addon_path='./',has_focus=front,
@@ -144,30 +149,40 @@ end
 local function profileIs(target,label)
     for id,v in pairs(target) do check(current[id]==v,label..' setting '..id) end
 end
-local function steady(label,quality)
-    local target=front() and (quality or high) or low
-    check(mask==masksByProfile[target],label)
+local backgrounds={high=high,medium=medium,effects=low,low=low}
+local function wanted(quality,background)
+    if front() then
+        local preset=quality or high
+        return preset,masksByProfile[preset]
+    end
+    local preset=assert(backgrounds[background or 'low'])
+    return preset,background=='effects' and visible or masksByProfile[preset]
+end
+local function steady(label,quality,background)
+    local target,targetMask=wanted(quality,background)
+    check(mask==targetMask,label)
     profileIs(target,label)
 end
 -- All workers replay the same ordered broadcasts. Exactly one worker
 -- originates each message and the other eleven simulate Windower delivery.
-local function broadcast(level,profile)
+local function broadcast(level,profile,background)
     local wire='BattleDim:1:'..level
     local sentBefore,was=#sent,writes()
-    local target=front() and profile or low
-    local changes=mask==masksByProfile[target] and 0 or 1
+    local target,targetMask=wanted(profile,background)
+    local changes=mask==targetMask and 0 or 1
     for id,v in pairs(target) do if current[id]~=v then changes=changes+1 end end
-    if front() then emit('addon command',level)
+    if front() and level:sub(1,3)=='bg:' then emit('addon command','bg',level:sub(4))
+    elseif front() then emit('addon command',level)
     else emit('ipc message',wire) end
     run(3)
-    steady('profile change without a focus event '..level,profile)
+    steady('profile change without a focus event '..level,profile,background)
     check(#sent==sentBefore+(front() and 1 or 0),'one local broadcast, no IPC echo')
     if front() then check(sent[#sent]==wire,'unexpected wire format') end
     check(writes()==was+changes,'extra profile writes '..level)
     local count=#sent
     emit('ipc message',wire)
     run(3)
-    steady('duplicate IPC '..level,profile)
+    steady('duplicate IPC '..level,profile,background)
     check(#sent==count and writes()==was+changes,'duplicate IPC had side effects')
 end
 local function baseline(label)
@@ -272,7 +287,9 @@ end
 checkJournal()
 local beforeInvalid=writes()
 for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
-                     'BattleDim:1:stop','BattleDim:1:unknown','low'}) do
+                     'BattleDim:1:stop','BattleDim:1:unknown','low','BattleDim:1:bg',
+                     'BattleDim:1:bg:','BattleDim:1:bg:high:low','BattleDim:1:bg:stop',
+                     'BattleDim:2:bg:high','Other:1:bg:effects','BattleDim:1:bg:medium extra'}) do
     emit('ipc message',bad)
     run(2)
     steady('ignore foreign or invalid IPC')
@@ -304,10 +321,31 @@ table.sort(sent)
 check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:high,BattleDim:1:low,BattleDim:1:low,BattleDim:1:medium,BattleDim:1:medium',
       'each worker must originate each profile twice')
 check(partialWrites>=2,'partial masks not exercised')
+-- Rotate so every worker originates each background mode and receives it
+-- on the other eleven turns. Keep the previously selected foreground.
+for k=1,#names do
+    broadcast('bg:effects',high,'effects')
+    broadcast('bg:medium',high,'medium')
+    broadcast('bg:high',high,'high')
+    broadcast('medium',medium,'high')
+    selectWindow(owner%#names+1)
+    run(4)
+    steady('independent settings after focus switch',medium,'high')
+    broadcast('high',high,'high')
+    broadcast('bg:low',high,'low')
+    checkJournal()
+end
+-- The emergency command must win even when the foreground is already low.
+broadcast('bg:high',high,'high')
+broadcast('low',low,'low')
+broadcast('bg:medium',low,'medium')
+broadcast('low',low,'low')
+broadcast('high',high,'low')
 p.status=0
 emit('status change',0,1)
 run(4)
 steady('return to idle')
+broadcast('bg:effects',high,'effects')
 for _,zone in ipairs({33,291,247}) do
     emit('outgoing chunk',0x00D)
     baseline('pre-zone restore')
@@ -320,14 +358,15 @@ for _,zone in ipairs({33,291,247}) do
     i.zone,i.zoning=zone,false
     emit('zone change',zone,prev)
     run(8)
-    steady('zone resume')
+    steady('zone resume',high,'effects')
     selectWindow(owner%#names+1)
     run(8)
-    steady('post-zone focus')
+    steady('post-zone focus',high,'effects')
 end
 emit('outgoing chunk',0x0E7,string.rep('\0',6)..string.char(3)..'\0',nil,false,false)
 baseline('shutdown request restore')
 local atStop=writes()
+emit('ipc message','BattleDim:1:bg:high')
 run(8)
 check(mask==original and writes()==atStop,'stop stays idle')
 emit('addon command','auto')
@@ -336,6 +375,7 @@ steady('second arm')
 selectWindow(owner%#names+1)
 run(8)
 steady('second arm switch')
+broadcast('bg:high',high,'high')
 emit('addon command','stop')
 baseline('manual stop restore')
 local manualStop=writes()
@@ -344,7 +384,8 @@ check(writes()==manualStop,'manual stop stays idle')
 emit('addon command','auto')
 run(8)
 steady('arm before unload')
-broadcast('medium',medium)
+broadcast('bg:high',high,'high')
+broadcast('medium',medium,'high')
 if writes()>manualStop then checkJournal() end
 emit('unload')
 baseline('unload restore')

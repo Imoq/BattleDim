@@ -1,14 +1,16 @@
 # BattleDim
 
-BattleDim is a Windower 4 addon built for **multiboxing in Final Fantasy XI**. Enjoy full battle effects and detailed shadows in the window you're playing. To help improve performance, BattleDim filters out battle effects, turns off shadows and lowers the character display limit in your other windows.
+BattleDim is a Windower 4 addon built for **multiboxing in Final Fantasy XI**. Enjoy full battle effects and detailed shadows in the window you're playing. By default, BattleDim filters out battle effects, turns off shadows and lowers the character display limit in your other windows.
 
-Your profile follows you in real time. As soon as another FFXI window gains focus, BattleDim applies your chosen settings there.
+When you switch windows, your foreground profile follows you. If you keep several clients visible side by side or on a second monitor, you can also [choose what stays visible in the background](#choose-a-background-profile).
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.4.1 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.1.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.1.zip.sha256) · [Test results](TESTING.md)
+**[Download BattleDim 0.4.2 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.2.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.2.zip.sha256) · [12-client field test](TESTING.md#apollyon-sw3)
 
-Windows · Windower 4 (x86) · Test build. XIris is optional. The ZIP includes the native DLL. GitHub's **Code → Download ZIP** contains source files only.
+Windows · Windower 4 (x86) · Experimental pre-release · Works with or without XIris
+
+The ZIP includes the matching Lua addon and DLL. GitHub's source archives require a [build](TESTING.md#build-from-source). Still using [0.4.1](https://github.com/Imoq/BattleDim/releases/tag/v0.4.1)? Upgrade to 0.4.2 to choose a background profile.
 
 ![BattleDim profiles in Western Altepa Desert. High shows detailed shadows and a bright glow around Carbuncle. Medium keeps normal shadows without the extra glow. Low turns both off.](docs/profiles.png)
 
@@ -16,7 +18,7 @@ Windows · Windower 4 (x86) · Test build. XIris is optional. The ZIP includes t
 
 ## Get started
 
-1. [Upgrading?](#upgrading) Stop and back up the previous version first. Extract the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim041.dll`.
+1. [Upgrading?](#upgrading) Stop and back up the previous version first. Extract the BattleDim folder from the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim042.dll`.
 2. Log in, close the game's settings menus and run `//lua load BattleDim`. Look for **READY**. The addon starts idle on a fresh install.
 3. Run `//bdim auto` in each window you want to manage. **AUTO READY** starts you in High. [Using several clients?](#multiple-clients)
 
@@ -32,18 +34,39 @@ Type a profile command **once in one window**, without Send. All local BattleDim
 | `//bdim medium` | **Medium** keeps your actions, monster actions and effects aimed at you. Fewer characters and effects compete for your attention. |
 | `//bdim low` | **Low** uses the same minimum settings in every window, including the one you're playing. |
 
-All three profiles use the same minimum settings in the background. The profile lasts through zone changes. A new session starts in High.
+A fresh session starts in High with Low in the background. Choices last across zone changes.
+
+### Choose a background profile
+
+**New in 0.4.2.** If you play with several windows visible, you may want to watch your healer cast on a second monitor while you control your tank. Use `//bdim bg effects` to see the animations without turning up shadows or model count. Use `//bdim bg high` if you want the full view everywhere.
+
+Enter one command in any participating window. It sets the background profile for all local clients in automatic mode and leaves the foreground profile alone.
+
+| Command | Background settings |
+| --- | --- |
+| `//bdim bg high` | Full High, including all battle effects, shadows and avatar auras. |
+| `//bdim bg medium` | Medium visuals and selected battle effects. |
+| `//bdim bg effects` | All battle effects with the other six options at Low. |
+| `//bdim bg low` | **Default.** Filter battle effects and minimize the other six settings in background windows. |
+
+When you switch to another app, all game windows use the background profile. BattleDim leaves XIris and FPS limits alone. At one rendered frame per second you can miss brief effects even on High. Check `//bdim status` for the foreground profile (`level`), background profile (`bg`) and current local settings.
 
 ### Switching profiles mid-battle
 
-Say you normally play on High, but your frame rate drops when **Mireu** shows up in Domain Invasion. Type `//bdim medium` right in the middle of the fight to cut down on other players' effects while keeping your own and Mireu's visible. If things still feel choppy, try `//bdim low`.
+- **Keep the active window looking good** with `//bdim bg low`. Only your background windows drop to Low.
+- **Reduce everything at once** with `//bdim low`. This resets both profiles to Low, even if the foreground was already on Low.
+- **Go back to normal** after that with `//bdim high`. You'll have High in front and Low behind. To bring back a custom background, select it again.
+
+Both `//bdim high` and `//bdim medium` keep your current background choice. Reloading the addon starts a new session with the defaults.
+
+When **Mireu** shows up in Domain Invasion, try `//bdim medium` mid-fight to keep your own actions and Mireu's visible while filtering some of the crowd's effects. If things still feel choppy, try `//bdim low`.
 
 You can do the same in Besieged or Limbus (especially Apollyon). When the action dies down, `//bdim high` brings back all the spells, shadows and glowing avatars you love.
 
 <details>
 <summary>Exactly what changes in each profile</summary>
 
-| FFXI setting | High | Medium | Low | Background |
+| FFXI setting | High | Medium | Low | Default background |
 | --- | --- | --- | --- | --- |
 | Battle effects | Visible | Selected | Filtered | Filtered |
 | Shadows | High | Normal | Off | Off |
@@ -68,7 +91,7 @@ If you use Windower's Send addon, run these two commands separately. Wait for **
 //send @all bdim auto
 ```
 
-After that, use the three profile commands directly. A single command reaches clients in automatic mode and those waiting for automatic startup. A stopped client ignores remote changes. You can start it again with `//bdim auto`. Repeat the profile command to include a late arrival.
+After that, use profile commands directly. A single command reaches clients in automatic mode and those waiting for automatic startup. A stopped client ignores remote changes. You can start it again with `//bdim auto`. Repeat the profile command to include a late arrival.
 
 Use `//send @all bdim stop` to restore settings in every participating window. You can then unload with `//send @all lua unload BattleDim`.
 
@@ -87,7 +110,7 @@ Stop and unload the old version on all clients. Resolve any **PENDING** warning 
 
 - **Check one window** with `//bdim`. It shows the local state and, while automatic mode is active, the current settings. A profile message confirms sending. Check another window to confirm delivery.
 - **Waiting for a switch?** Close Config → Effects, Misc. and Misc. 2. BattleDim also waits for an unidentified menu or a zone transition. Background switching normally takes about a second.
-- **BLOCKED or PENDING?** Keep the `data` folder intact and follow [recovery and troubleshooting](TESTING.md#recovery). The DLL supports the FFXI client build tested in December 2026. A game update can require a new build of BattleDim.
+- **BLOCKED or PENDING?** Keep the `data` folder intact and follow [recovery and troubleshooting](TESTING.md#recovery). The DLL supports the FFXI client build tested in December 2026 and January 2027. A game update can require a new build of BattleDim.
 
 [Report a problem](https://github.com/Imoq/BattleDim/issues/new) with your version, client count, profile and what happened when you switched. Logs and recovery files contain character identifiers. Share only [redacted excerpts](TESTING.md#local-diagnostics).
 
