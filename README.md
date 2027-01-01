@@ -8,7 +8,7 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **[Download BattleDim 0.6.1 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.1.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.1.zip.sha256) · [Weather controls](#weather-effects) · [12-client field test](TESTING.md#apollyon-sw3)
 
-**New in 0.6.1** · [Silence one game window](#music-and-sound-effects) with `//bdim shush`. Repeat it to bring back your exact mix. Color-coded BattleDim notices now follow your Say log window.
+**In development · 0.7.2** adds an [optional HUD](#optional-hud) for graphics profiles, audio levels and weather effects. It starts hidden in every window. The ZIP above is still **0.6.1**. To try the HUD, use the [development source](#optional-hud) with the same DLL.
 
 Windows · Windower 4 (x86) · Works with or without XIris
 
@@ -32,6 +32,18 @@ Already in game? Type `//lua load BattleDim` in the window you want to use, or [
 > [BattleDim 0.6.1] Ready! Foreground: High | Background: Low
 
 **To turn it off**, run `//lua unload BattleDim`. On normal unload, BattleDim restores that character's original settings. Remove the load line from `init.txt` if you only want to use BattleDim on demand.
+
+## Optional HUD
+
+**Development version 0.7.2.** If you already have 0.6.1, follow the [upgrade steps](#upgrading) and replace only [BattleDim.lua](BattleDim.lua). Keep your existing `libs/_battledim060.dll` and `data` folder. Look for `[BattleDim 0.7.2]` in the startup message.
+
+Type `//bdim hud` to show a small panel in **this window only**. Drag any row to move the entire panel. Type the same command again to hide it. Every window starts with the HUD **off**, even if another client has it open.
+
+- **Front / Back** show your two selected profiles. A mint bar marks the active profile. During a focus change, **Switching** or **Waiting** means the new profile is still pending. **Effects** in the Back column means battle effects only.
+- **Music / SFX** show this client's in-game volume levels. **Shushed** means `//bdim unmute` can bring back your previous mix. **Edited** indicates a volume changed while shushed. If you see **Retry**, bring the window to the front and run `//bdim unmute` again.
+- **Weather** shows whether weather effects are enabled. **TEMP** marks a local override. The panel shows `--` while a value is unavailable or a profile change is pending.
+
+Use `//bdim hud on` or `//bdim hud off` to choose explicitly. `//bdim hud reset` moves the panel back to the left below the status icons without changing visibility. The HUD and its position survive zoning. Stopping BattleDim, reloading it or logging out clears both choices.
 
 ## Pick a profile
 
@@ -148,7 +160,7 @@ To pause a single client and restore its original settings, use `//bdim stop` th
 
 ## Upgrading
 
-**Already on 0.6.0?** Version 0.6.1 uses the same `_battledim060.dll`. Only the Lua code and documentation changed for players.
+**Already on 0.6.x?** The 0.7.2 HUD uses the same `_battledim060.dll`. Only the Lua code and documentation changed for players.
 
 Run `//bdim stop` on each client using the old version. Resolve any **PENDING** warning before unloading it with `//lua unload BattleDim`. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
 
@@ -168,6 +180,8 @@ Run `//bdim stop` on each client using the old version. Resolve any **PENDING** 
 ## Credits and license
 
 Imoq designed the use case and ran the multibox field tests. Teo (ChatGPT) developed the Lua addon, C++ helper and offline tests with Imoq and helped analyze the logs. SkyDive assisted with controlled visual and focus tests. Thanks to Retroraider for suggesting that avatar auras switch with the active profile.
+
+The compact Lattice display in RahvinGS inspired the HUD's header, frame and layout.
 
 - The C++ configuration interface, entry layout and lookup patterns were adapted from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/config.lua), copyright © 2025 Ashita Development Team. See also the [sound settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L31-L32), [visual settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L80-L86) and [filter documentation](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L288-L310).
 - The menu reader follows [XIris](https://github.com/KraturLabs/XIris) by KraturLabs and uses window identifiers from [RaraProjects/metrics](https://github.com/RaraProjects/metrics/blob/3c36097be9cd9567f939418f48cc7a169eee040d/windows/menu.lua#L26-L30).

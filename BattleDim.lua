@@ -2,7 +2,7 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.6.1'
+_addon.version='0.7.2'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
@@ -246,8 +246,8 @@ local function mark(c,s)
     local closed=f:close()
     return ok and closed and read_note(c)==s
 end
--- Audio is local, opt-in and independent of the graphics profiles. No audio
--- calls from the focus timer or IPC. One small recovery file per used fader
+-- Audio changes are local, opt-in and independent of the graphics profiles.
+-- Only a visible HUD samples levels. One small recovery file per used fader
 -- keeps a problem with one channel from blocking the other or the visuals.
 local channels={music=10,effects=9}
 local faders={'music','effects'}
@@ -504,6 +504,233 @@ local function audio_command(cmd,...)
     set_audio(c,which,level or arg)
 end
 
+-- Four text rows move together. No saved opt-in, IPC, per-frame
+-- callback or extra timer. Keep the renderer outside the restoration path.
+local hud={enabled=false}
+do
+    local rows,last,sample,music,effects={}
+    local prevState,prevFront,prevBack,prevWeather
+    local homeX,homeY=16,160
+    local pad,edge,inset=2,2,8
+    local px,py,pitch=homeX,homeY,20
+    local white='\\cs(233,236,243)'
+    local aqua='\\cs(125,237,210)'
+    local inactive='\\cs(194,202,217)'
+    local muted='\\cs(159,168,183)'
+    local amber='\\cs(255,198,106)'
+    local names={FOREGROUND='Foreground',BACKGROUND='Background',SWITCHING='Switching',WAITING='Waiting'}
+    local reset='\\cr'
+    local function value(s,color)
+        return (color or white)..s..reset
+    end
+    local function level(n)
+        return n and (n..'%') or '--'
+    end
+    local function line(left,a,right,b,ac,bc)
+        return left..value((' '):rep(12-#left-#a)..a,ac)..'   '..
+            right..value((' '):rep(12-#right-#b)..b,bc)
+    end
+    local function content(c,state)
+        local front,back=state=='FOREGROUND',state=='BACKGROUND'
+        local applied=front or back
+        local bg=c.background=='effects' and 'Effects' or profile_names[c.background]
+        local weather=applied and (c.current[7]==1 and 'On' or 'Off') or '--'
+        local temp=front and c.weather~=nil and value(' TEMP',amber) or '     '
+        local sound=''
+        if c.shush then
+            if c.shush.retry then sound='Retry'
+            elseif music==0 and effects==0 then sound='Shushed'
+            elseif music and effects then sound='Edited'
+            else sound='Shush?' end
+        end
+        return {
+            value('BattleDim')..value(('%18s'):format(names[state]),applied and muted or amber),
+            line('Front',profile_names[c.quality],'Back',bg,front and aqua or inactive,back and aqua or inactive),
+            line('Music',level(music),'SFX',level(effects)),
+            'Weather'..value(('%5s'):format(weather))..temp..value(('%10s'):format(sound),amber)
+        }
+    end
+    -- Like RahvinGS's Lattice display, fit the background to the measured
+    -- text. The fixed-width title sets the pitch and width for all rows.
+    local pieces,plainOnly,awaitSize={}
+    local function removeFrame()
+        for name in pairs(pieces) do pcall(windower.prim.delete,name) end
+        pieces={}
+        for _,t in ipairs(rows) do pcall(t.bg_visible,t,true) end
+    end
+    local function frame(x,y,w,h)
+        local p=windower.prim
+        local function rect(id,left,top,width,height,a,r,g,b,visible)
+            local name='BattleDimHUD_'..id
+            local part=pieces[name]
+            if not part then
+                p.create(name)
+                part={visible=false}
+                pieces[name]=part
+                p.set_visibility(name,false)
+                p.set_color(name,a,r,g,b)
+            end
+            if part.x~=left or part.y~=top then
+                p.set_position(name,left,top)
+                part.x,part.y=left,top
+            end
+            if part.w~=width or part.h~=height then
+                p.set_size(name,width,height)
+                part.w,part.h=width,height
+            end
+            visible=visible~=false
+            if part.visible~=visible then
+                p.set_visibility(name,visible)
+                part.visible=visible
+            end
+        end
+        local ix,iy,iw,ih=x+edge,y+edge,w-2*edge,h-2*edge
+        local a,b,c=iy+pitch,iy+2*pitch,iy+3*pitch
+        local mid=x+math.floor(w/2)
+        local front,back=prevState=='FOREGROUND',prevState=='BACKGROUND'
+        local selected=back and mid+1 or ix
+        -- Draw fills first, then the hairlines. The last row is unbroken
+        -- to leave room for a weather override and Shush at the same time.
+        rect('body',x,y,w,h,214,5,8,13)
+        rect('title',ix,iy,iw,pitch,215,28,31,47)
+        rect('active',selected,a+1,(back and ix+iw or mid)-selected,pitch-1,165,15,55,55,front or back)
+        rect('accent',selected,a+1,2,pitch-1,241,105,219,192,front or back)
+        rect('audio',ix,b+1,iw,pitch-1,42,35,43,59)
+        rect('divider',mid,a+1,1,c-a-1,74,114,127,143)
+        rect('section',ix,a,iw,1,98,102,113,136)
+        rect('row2',ix,b,iw,1,50,110,116,136)
+        rect('row3',ix,c,iw,1,50,110,116,136)
+        rect('top',x,y,w,edge,175,123,134,155)
+        rect('left',x,iy,edge,ih,165,114,126,147)
+        rect('right',ix+iw,iy,edge,ih,148,79,88,110)
+        rect('bottom',x,iy+ih,w,edge,148,79,88,110)
+        for _,t in ipairs(rows) do if t:bg_visible() then t:bg_visible(false) end end
+    end
+    local function hideFrame()
+        awaitSize=false
+        for name,part in pairs(pieces) do
+            if part.visible then pcall(windower.prim.set_visibility,name,false) end
+            part.visible=false
+        end
+    end
+    local function place(x,y)
+        local ui=windower.get_windower_settings()
+        local width,height=rows[1]:extents()
+        -- Allow for the previous, empty measurement at 1 FPS. Reserve
+        -- space immediately, then fit on the existing focus timer.
+        awaitSize=not width or not height or width<=2*pad+27*3 or height<=2*pad+7
+        if not awaitSize then pitch=math.floor(height) end
+        local w=awaitSize and 236 or math.floor(width)+2*inset
+        local h=4*pitch+2*edge
+        px=math.max(0,math.min(x,ui.ui_x_res-w))
+        py=math.max(0,math.min(y,ui.ui_y_res-h))
+        for n,t in ipairs(rows) do
+            local left,top=px+inset,py+edge+(n-1)*pitch
+            local oldX,oldY=t:pos()
+            if oldX~=left or oldY~=top then t:pos(left,top) end
+        end
+        if awaitSize then return end
+        if not plainOnly and windower.prim then
+            local ok,why=pcall(frame,px,py,w,h)
+            if not ok then
+                plainOnly=true
+                removeFrame()
+                record(session,'HUD using plain background: '..tostring(why))
+            end
+        end
+    end
+    local function newRow(n)
+        local t=require('texts').new('',{
+            pos={x=px+inset,y=py+edge+(n-1)*pitch},padding=pad,
+            flags={bold=true,draggable=true},
+            bg={alpha=214,red=5,green=8,blue=13},
+            text={font='Consolas',size=10,red=159,green=168,blue=183,
+                stroke={width=1,alpha=165,red=0,green=0,blue=0}}
+        })
+        rows[n]=t
+        -- Dragging any row translates the entire frame, even at a UI edge.
+        t:register_event('drag',function(_,x,y)
+            if last then pcall(place,x-inset,y-edge-(n-1)*pitch) end
+        end)
+        return t
+    end
+    local function hide()
+        hideFrame()
+        for _,t in ipairs(rows) do pcall(t.hide,t) end
+        last,sample,music,effects=nil,nil,nil,nil
+    end
+    local function draw(c,refresh)
+        if not c or c.mode~='auto' or leaving or native.ms()<settle then return hide() end
+        local front=windower.has_focus()
+        local wanted=type(front)=='boolean' and (front and 'FOREGROUND' or 'BACKGROUND')
+        local state=(wanted==c.active and wanted) or (c.held and 'WAITING' or 'SWITCHING')
+        -- Reuse the regular verified settings check for manual sound edits.
+        -- Never open audio journals or change settings to populate the panel.
+        if refresh or not last or sample~=c.verify then
+            local i=same(c)
+            if not usable(i) or i.zone~=c.zone then return hide() end
+            music,effects=mix_level(channels.music),mix_level(channels.effects)
+            sample=c.verify
+        elseif state==prevState and c.quality==prevFront and c.background==prevBack
+            and c.weather==prevWeather then
+            if awaitSize then place(px,py) end
+            return
+        end
+        prevState,prevFront,prevBack,prevWeather=state,c.quality,c.background,c.weather
+        local text,changed=content(c,state),false
+        for n,lineText in ipairs(text) do
+            local t=rows[n] or newRow(n)
+            if not last or last[n]~=lineText then
+                t:text(lineText)
+                changed=true
+            end
+            if not last then t:show() end
+        end
+        if changed or awaitSize then place(px,py) end
+        last=text
+    end
+    function hud.update(refresh)
+        if not hud.enabled then return end
+        local ok,why=pcall(draw,session,refresh)
+        if ok then return end
+        hud.enabled=false
+        hide()
+        record(session,'HUD disabled: '..tostring(why))
+        say('HUD unavailable. Check the BattleDim log. Profiles are unaffected.')
+    end
+    function hud.hide()
+        if rows[1] then pcall(hide) end
+    end
+    function hud.close(unload)
+        hud.enabled=false
+        hud.hide()
+        px,py=homeX,homeY
+        if unload then
+            removeFrame()
+            for _,t in ipairs(rows) do pcall(t.destroy,t) end
+            rows={}
+        end
+    end
+    function hud.command(...)
+        local arg=select(1,...)
+        if type(arg)=='string' then arg=arg:lower() end
+        if select('#',...)>1 or (arg and arg~='on' and arg~='off' and arg~='reset') then
+            return say('Use //bdim hud [on|off|reset]')
+        end
+        if arg=='reset' then
+            px,py=homeX,homeY
+            if last then place(px,py) end
+            return say('HUD position reset.')
+        end
+        hud.enabled=arg=='on' or (arg==nil and not hud.enabled)
+        if not hud.enabled then hud.hide();return say('HUD off.') end
+        hud.update(true)
+        if hud.enabled then
+            say(last and 'HUD on. Drag to move. //bdim hud to hide.' or 'HUD on. Waiting for BattleDim.')
+        end
+    end
+end
+
 local function from_note(c,s)
     local version,mask,fields=(s or ''):match('^pending (%d+) %S+ (%d+) %d+ %d+ ([%d ]+)$')
     if version=='030' or version=='041' or version=='050' then
@@ -603,6 +830,7 @@ local function watch_menus()
     sample()
 end
 local function release(c,why)
+    hud.hide()
     -- An unavailable diagnostic clock must never prevent restoration.
     if c.held then pcall(end_wait,c,why) end
     c.stable,c.last,c.active,c.verify,c.weather=nil,nil,nil,nil,nil
@@ -617,6 +845,7 @@ local function release(c,why)
 end
 local function stop(why)
     local c=session
+    if c or why~='new login' then hud.close(why=='unload') end
     session=nil
     if not c then return end
     if release(c,why) then report(c,'STOP ('..why..'). Idle.') end
@@ -861,6 +1090,7 @@ local function schedule(c)
         if session~=c then return end
         local ok=pcall(poll,c)
         if not ok then stop('timer error');return end
+        if hud.enabled and session==c then hud.update() end
         if session==c and not pcall(schedule,c) then stop('scheduler error') end
     end, c.active=='BACKGROUND' and 0.5 or 0.25)
 end
@@ -1013,11 +1243,16 @@ listen('addon command',function(cmd,...)
     cmd=(cmd or 'status'):lower()
     -- Old startup scripts may still send this, even during login or recovery.
     if cmd=='auto' then return end
+    if cmd=='hud' then
+        if not pcall(hud.command,...) then say('HUD command failed. Try //bdim hud off.') end
+        return
+    end
     if cmd=='weather' then weather(...);return end
     if channels[cmd] or cmd=='audio' or hush[cmd] then
         if not pcall(audio_command,cmd,...) then
             report(session,'AUDIO error. Check //bdim audio and use //bdim audio reset.')
         end
+        if hud.enabled then hud.update(true) end
         return
     end
     if cmd=='status' and boot then
@@ -1046,10 +1281,10 @@ listen('addon command',function(cmd,...)
     if cmd=='menus' then watch_menus()
     elseif cmd=='test' or cmd=='focus' then start(cmd)
     elseif cmd=='stop' then
-        if session then stop('manual') else inspect() end
+        if session then stop('manual') else hud.close();inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | bg | weather | music | effects | shush | unmute | audio | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | hud | weather | music | effects | shush | unmute | audio | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
     local i=windower.ffxi.get_info()

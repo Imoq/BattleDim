@@ -663,7 +663,7 @@ do
 end
 
 -- The sound faders are optional, local and profile-independent. These
--- fixtures also guard against any sound access from the scheduled loop.
+-- fixtures guard against scheduled sound access while the HUD is off.
 do
     local levels={[9]=87,[10]=61}
     local written,probes,issue=0,0,nil
@@ -787,11 +787,11 @@ do
 
     levels[10],levels[9]=61,87
     load();run(8000)
-    check(_addon.version=='0.6.1','unexpected Lua version')
+    check(_addon.version=='0.7.2','unexpected Lua version')
     local function plainNotice()
         return (msg[#msg]:gsub('[\030\031].',''))
     end
-    check(plainNotice()=='[BattleDim 0.6.1] Ready! Foreground: High | Background: Low','startup notice')
+    check(plainNotice()=='[BattleDim 0.7.2] Ready! Foreground: High | Background: Low','startup notice')
     local startWrites,startProbes,ipc=written,probes,#sent
     for _,alias in ipairs({'shush','mute','unmute','unshush'}) do
         cmd(alias,'reset');last('without arguments')
@@ -852,4 +852,189 @@ do
     local raw=log:read('*a');log:close()
     check(raw:find('AUDIO Shushed',1,true) and not raw:find('[\030\031]'),'plain text log')
     print('PASS 061 local chat colors, shush toggle, off history, exact mix, two-channel rollback, retry, edits, zone, stop and recovery')
+
+    -- Optionally exercise an installed Windower texts.lua against the same
+    -- fake screen. The default offline suite needs no Windower libraries.
+    local ui={ui_x_res=800,ui_y_res=600}
+    local box={creates=0,draws=0,deletes=0,rows={},ids={},lines={}}
+    function windower.get_windower_settings() return ui end
+    local function paint(id,text)
+        if box.fault then error('simulated renderer error') end
+        box.draws=box.draws+1
+        local n=box.ids[id]
+        box.lines[n]=text:gsub('\\cs%(%d+,%d+,%d+%)',''):gsub('\\cr','')
+        box.text=table.concat(box.lines,'\n')
+    end
+    local function pos(id,x,y)
+        local row=box.rows[box.ids[id]]
+        if not x then return row.x,row.y end
+        row.x,row.y=x,y
+        if box.ids[id]==1 then box.x,box.y=x-8,y-2 end
+    end
+    local function extents()
+        if box.pending then return 4,4 end
+        return 221,20
+    end
+    local function create(id)
+        local n=box.creates%4+1
+        box.creates=box.creates+1
+        box.ids[id],box.rows[n]=n,{bg=true}
+    end
+    local function destroy(id) box.ids[id]=nil;box.deletes=box.deletes+1 end
+    local function shown(id,on)
+        box.rows[box.ids[id]].shown=on
+        box.shown=false
+        for _,row in ipairs(box.rows) do if row.shown then box.shown=true end end
+    end
+    local function bgShown(id,on)
+        local row=box.rows[box.ids[id]]
+        if on~=nil then row.bg=on end
+        return row.bg
+    end
+    -- Model the rectangular backgrounds separately from the text. No
+    -- window or graphics context is created by this test.
+    local prim,parts,ops={},{},0
+    windower.prim=prim
+    function prim.create(id)
+        assert(not parts[id]);parts[id]={}
+        ops=ops+1
+    end
+    function prim.set_position(id,x,y)
+        parts[id].x,parts[id].y=x,y
+        ops=ops+1
+    end
+    function prim.set_color(id,a,r,g,b)
+        if box.primFault and id=='BattleDimHUD_audio' then error('simulated fill failure') end
+        parts[id].color={a,r,g,b}
+        ops=ops+1
+    end
+    function prim.set_size(id,w,h)
+        assert(w>0 and h>0)
+        parts[id].w,parts[id].h=w,h
+        ops=ops+1
+    end
+    function prim.set_visibility(id,on) parts[id].visible=on;ops=ops+1 end
+    function prim.delete(id) assert(parts[id]);parts[id]=nil;ops=ops+1 end
+    local function piece(k) return assert(parts['BattleDimHUD_'..k],k) end
+    local function hidden()
+        for id,part in pairs(parts) do check(not part.visible,'orphaned '..id) end
+    end
+    local function fit()
+        local base,divider=piece('body'),piece('divider')
+        check(base.visible and base.x==box.x and base.y==box.y,'detached frame')
+        check(base.w==237 and base.h==84 and divider.x==box.x+118,'outer bounds')
+        check(piece('top').h==2 and piece('bottom').h==2 and piece('left').w==2 and
+            piece('right').w==2 and divider.w==1 and piece('section').h==1 and
+            piece('row2').h==1 and piece('row3').h==1,'outer vs inner rule')
+        check(piece('section').y==box.y+22 and piece('row2').y==box.y+42 and
+              piece('row3').y==box.y+62 and divider.y+divider.h==piece('row3').y,'row alignment')
+        for n=1,4 do
+            local r=box.rows[n]
+            check(not r.bg and r.shown and r.x==base.x+8 and r.y==base.y+2+(n-1)*20,'row drift')
+        end
+        local marker=piece('accent')
+        check(marker.x==piece('active').x and marker.w==2 and marker.visible==piece('active').visible,'active mark')
+        for id,r in pairs(parts) do
+            check(r.x>=box.x and r.y>=box.y and r.x+r.w<=box.x+base.w and r.y+r.h<=box.y+base.h,id)
+        end
+    end
+    local realTexts=os.getenv('BD_TEXTS_LUA')
+    package.preload.texts=function()
+        if realTexts then
+            windower.text=setmetatable({create=create,delete=destroy,set_text=paint,set_bg_visibility=bgShown,
+                set_visibility=shown,set_location=pos,get_location=pos,get_extents=extents},
+                {__index=function(_,k) assert(k:match('^set_'),k);return function() end end})
+            return dofile(realTexts)
+        end
+        return {new=function(_,settings)
+            local row={text=paint,pos=pos,extents=extents,bg_visible=bgShown,hide=function(t) shown(t,false) end,
+                show=function(t) shown(t,true) end,destroy=destroy,
+                register_event=function(t,key,fn)
+                    assert(key=='drag')
+                    box.rows[box.ids[t]].drag=function(x,y) t:pos(x,y);fn(t,x,y) end
+                end}
+            create(row);pos(row,settings.pos.x,settings.pos.y)
+            return row
+        end}
+    end
+    local function panel(...)
+        check(box.shown and box.text,'panel hidden')
+        local n=0
+        for row in box.text:gmatch('[^\n]+') do
+            n=n+1;check(#row==27 and box.rows[n].shown,'uneven HUD row '..row)
+        end
+        check(n==4 and not box.text:find('0x'),'HUD layout')
+        local flat=box.text:gsub('%s+',' ')
+        for _,s in ipairs({...}) do check(flat:find(s,1,true),'expected '..s..' in '..flat) end
+    end
+    local function drag(n,x,y)
+        local row=box.rows[n]
+        local tx,ty=x+8,y+2+20*(n-1)
+        if not realTexts then return row.drag(tx,ty) end
+        check(ev.mouse(1,row.x+3,row.y+3,0,false),'grab')
+        check(ev.mouse(0,tx+3,ty+3,0,false),'move')
+        check(ev.mouse(2,tx+3,ty+3,0,false),'drop')
+    end
+    queue={};load()
+    local before=probes
+    run(9000);expect(fg);check(not package.loaded.texts and probes==before,'not opt-in')
+    local ipc,vis,sound=#sent,visualWrites,written
+    cmd('hud','off');cmd('hud','reset');cmd('hud','oops');last('Use //bdim hud')
+    cmd('hud','on','off');check(not package.loaded.texts,'invalid command enabled HUD')
+    box.pending=true
+    cmd('HUD');panel('Foreground','Front High Back Low','Music 87% SFX 56%','Weather On')
+    run(1000);check(ops==0 and box.rows[1].bg,'painted before measurement')
+    box.pending=false;run(500);fit()
+    check(piece('active').visible and piece('active').x==box.x+2,'front fill')
+    check(box.x==16 and box.y==160,'initial placement')
+    for n=1,4 do drag(n,190+n,110+n);check(box.x==190+n and box.y==110+n,'move');fit() end
+    drag(3,900,-10);check(box.x==563 and box.y==0,'clamp');fit()
+    drag(4,-50,900);check(box.x==0 and box.y==516,'opposite clamp');fit()
+    cmd('hud','reset');check(box.x==16 and box.y==160,'reset');fit()
+    local beforeOps=ops
+    local draws,readsBefore=box.draws,probes
+    cmd('hud','on');run(4000)
+    check(box.creates==4 and box.draws==draws and probes<=readsBefore+8,'idle churn')
+    check(ops==beforeOps,'idle frame churn')
+    check(#sent==ipc and written==sound and visualWrites==vis,'HUD side effect')
+    levels[10]=64;run(2500);panel('Music 64%')
+    check(box.draws==draws+1 and ops==beforeOps,'redrew more than just audio')
+    issue='no-audio';run(2500);panel('Music -- SFX --')
+    issue=nil;cmd('shush');panel('Music 0% SFX 0%','Shushed')
+    cmd('weather','off');run(500);panel('Weather Off TEMP','Shushed')
+    levels[9]=19;run(2500);panel('SFX 19%','Edited')
+    cmd('unmute');panel('Music 64% SFX 19%')
+    cmd('shush');issue='effects-switch';cmd('unmute');panel('Retry')
+    issue=nil;cmd('unmute');panel('Music 64% SFX 19%')
+    lose();run(250);panel('Switching','Weather --')
+    check(not piece('active').visible and not piece('accent').visible,'highlight during transition')
+    run(2500);panel('Background','Weather Off');check(not box.text:find('TEMP'))
+    fit();check(piece('active').visible and piece('active').x==box.x+119,'back fill')
+    ev['ipc message']('BattleDim:1:bg:effects');run(2500);panel('Back Effects')
+    ev['ipc message']('BattleDim:1:medium');run(750);panel('Front Medium')
+    menu='effects';i.menu_open=true;gain();run(1000);panel('Waiting','Weather --')
+    check(not piece('active').visible,'pending profile shown as active')
+    i.menu_open=false;run(1000);panel('Foreground','Weather Off')
+    cmd('weather','on');run(500);panel('Weather On TEMP')
+    check(#sent==ipc,'local display or controls broadcast')
+    ev['outgoing chunk'](0x00D);check(not box.shown,'visible while zoning');hidden()
+    ev['incoming chunk'](0x00A);run(4000);panel('Weather Off');fit()
+    cmd('hud');before=probes;run(4000)
+    check(not box.shown and probes==before,'hidden HUD work');hidden()
+    cmd('hud','on');panel('Front Medium');check(box.creates==4)
+    box.fault=true;cmd('low');run(1500);check(not box.shown,'draw failure');hidden()
+    expect(low);box.fault=nil;cmd('high');run(1500);expect(fg)
+    cmd('hud','on');panel('Front High')
+    cmd('stop');done(42);check(not box.shown,'visible after stop');hidden()
+    start(42);check(not box.shown,'stop kept opt-in')
+    cmd('hud','on');panel('Foreground');ev.unload();done(42)
+    check(not box.shown and box.deletes==4 and not next(parts) and not next(box.ids),'unload cleanup')
+    queue={};load();run(8000);check(not box.shown,'sticky opt-in')
+    box.primFault=true
+    ev.logout();cmd('hud','on');ev.login(p.name);run(8000);panel('Foreground')
+    for _,r in ipairs(box.rows) do check(r.bg and not next(parts),'fallback after partial frame creation') end
+    ev.logout();check(not box.shown,'visible at logout')
+    ev.login(p.name);run(8000);check(not box.shown,'opt-in crossed login')
+    ev.unload();done(42)
+    print('PASS 072 HUD '..(realTexts and 'Windower texts.lua' or 'mock')..' opt-in, profiles, focus, delayed extents, 2/1 frame, four-row drag, audio, weather, fallback, zone and cleanup')
 end

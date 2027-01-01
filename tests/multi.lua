@@ -68,7 +68,7 @@ function m.focus()
     return signal,signal,changed
 end
 function m.probe() return mask,'ready' end
--- Audio is command-driven. No automatic fader access during ordinary play.
+-- No automatic fader access during ordinary play with the HUD disabled.
 local volumes={[9]=slot+60,[10]=slot+80}
 local soundWrites,soundReads=0,0
 function m.volume(key)
@@ -318,6 +318,55 @@ for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
 end
 check(writes()==beforeInvalid and #sent==0,'unexpected IPC activity')
 check(soundWrites==0 and soundReads==0,'implicit audio activity')
+-- Leave the first cohort untouched. In the second, all twelve opt in
+-- independently, while receiving the same profile broadcasts.
+local overlay={count=0,parts={},lines={},visible=0}
+if mixed then
+    windower.prim={
+        create=function(id) assert(not overlay.parts[id]);overlay.parts[id]={} end,
+        set_color=function() end,
+        set_position=function(id,x,y) overlay.parts[id].x=x end,
+        set_size=function() end,
+        set_visibility=function(id,on) overlay.parts[id].visible=on end,
+        delete=function(id) overlay.parts[id]=nil end
+    }
+    package.loaded.texts={new=function(_,settings)
+        overlay.count=overlay.count+1
+        local n=overlay.count
+        local shown=false
+        overlay.bg=true
+        return {
+            bg_visible=function(_,on) if on~=nil then overlay.bg=on end;return overlay.bg end,
+            text=function(_,s) overlay.lines[n]=s:gsub('\\cs%(%d+,%d+,%d+%)',''):gsub('\\cr','') end,
+            pos=function(_,x,y)
+                if x then settings.pos.x,settings.pos.y=x,y end
+                return settings.pos.x,settings.pos.y
+            end,
+            extents=function() return 220,20 end,
+            register_event=function() end,
+            show=function() if not shown then overlay.visible=overlay.visible+1;shown=true end end,
+            hide=function() if shown then overlay.visible=overlay.visible-1;shown=false end end,
+            destroy=function() overlay.count=overlay.count-1 end
+        }
+    end}
+    function windower.get_windower_settings() return {ui_x_res=800,ui_y_res=600} end
+    emit('addon command','hud','on')
+    check(overlay.visible==4 and overlay.count==4 and #sent==0,'HUD activation')
+end
+local function checkOverlay(muted)
+    if not mixed then return end
+    check(overlay.visible==4 and overlay.count==4,'HUD unavailable')
+    local selection=overlay.parts.BattleDimHUD_active
+    local mark=overlay.parts.BattleDimHUD_accent
+    check(not overlay.bg and selection and selection.visible and selection.x==(front() and 18 or 135),'HUD highlight')
+    check(mark and mark.visible and mark.x==selection.x,'HUD accent')
+    local text=table.concat(overlay.lines,' '):gsub('%s+',' ')
+    check(text:find(front() and 'Foreground' or 'Background',1,true),'HUD focus')
+    check(text:find(('Music %d%% SFX %d%%'):format(volumes[10],volumes[9]),1,true),'wrong HUD mix')
+    check(text:find(current[59]==1 and 'Weather On' or 'Weather Off',1,true),'wrong HUD weather')
+    check((text:find('Shushed',1,true)~=nil)==muted,'wrong HUD mute state')
+end
+checkOverlay(false)
 for k=1,#names do
     if front() then
         emit('addon command','music','off')
@@ -347,6 +396,7 @@ for k=1,#names do
 end
 checkJournal()
 check(soundWrites==3 and volumes[9]==0 and volumes[10]==0,'shush changed with focus or profiles')
+checkOverlay(true)
 table.sort(sent)
 check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:high,BattleDim:1:low,BattleDim:1:low,BattleDim:1:medium,BattleDim:1:medium',
       'each worker must originate each profile twice')
@@ -382,6 +432,8 @@ steady('return to idle')
 broadcast('bg:effects',high,'effects')
 for _,zone in ipairs({33,291,247}) do
     emit('outgoing chunk',0x00D)
+    check(overlay.visible==0,'HUD not hidden on exit')
+    for _,part in pairs(overlay.parts) do check(not part.visible,'frame visible during zoning') end
     baseline('pre-zone restore')
     check(soundWrites==6 and volumes[9]==slot+60 and volumes[10]==slot+80,'restore local mix on zone')
     local atZone=writes()
@@ -397,9 +449,11 @@ for _,zone in ipairs({33,291,247}) do
     selectWindow(owner%#names+1)
     run(8)
     steady('post-zone focus',high,'effects')
+    checkOverlay(false)
 end
 emit('outgoing chunk',0x0E7,string.rep('\0',6)..string.char(3)..'\0',nil,false,false)
 baseline('shutdown request restore')
+check(overlay.visible==0,'HUD not hidden on shutdown')
 local atStop=writes()
 emit('ipc message','BattleDim:1:bg:high')
 run(8)
@@ -425,6 +479,7 @@ broadcast('medium',medium,'high')
 if writes()>manualStop then checkJournal() end
 emit('unload')
 baseline('unload restore')
+check(overlay.count==0 and not next(overlay.parts),'HUD not released')
 local atUnload=writes()
 run(8)
 check(mask==original and writes()==atUnload,'stale callback after unload')

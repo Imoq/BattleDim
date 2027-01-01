@@ -2,6 +2,30 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Audio recovery](#audio-recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.7.2 · HUD spacing and active profile · January 1, 2027
+
+The HUD gives each row its own spacing and uses a two-pixel outer frame with one-pixel dividers in Windower UI coordinates. Foreground and Background now appear in muted text. A mint bar marks the applied profile and disappears during a switch. Drag any row to move the whole panel. The HUD still starts off.
+
+**In-game check.** Imoq checked the panel directly below RahvinGS in a background window. The HUD showed High for Front, Low for Back and the mint marker on Back. Both volume levels read 100% and Weather read Off. This confirms the layout at one UI scale.
+
+**Offline checks.** Tests used a simulated screen with both a text stub and the installed Windower text library. They covered dragging from each row, edge clamping, delayed first measurement, frame and marker dimensions, independent row updates, fallback and cleanup. Two groups of 12 simulated clients completed profile, audio, focus and zone changes. The second group enabled the HUD in all 12 windows.
+
+## 0.7.1 · HUD styling · January 1, 2027
+
+**In-game check.** Imoq confirmed the styled version in game. Screenshots showed the highlight on Front with High in the foreground and on Back with Low in the background.
+
+The panel keeps the original four lines, font and padding. Inspired by RahvinGS's Lattice display, the frame follows the measured size of the text. A teal fill moves between Front and Back after a verified switch. It disappears while the profile is pending. The center divider ends above Weather so TEMP and Shushed can appear together.
+
+**Offline checks.** A simulated screen with the installed Windower text library covered a delayed first measurement, odd dimensions, dragging to the edges, position reset, switching, inactive frames, zoning and cleanup. A simulated drawing error partway through setup left the standard text background visible. Two groups of 12 simulated clients passed with the HUD disabled and enabled respectively. Actual contrast, alignment and rendering cost still need in-game evaluation.
+
+## 0.7.0 · Optional HUD · January 1, 2027
+
+**Offline checks.** The HUD starts off. The addon loads Windower's `texts` library on the first visible panel and uses the existing profile timer. A visible panel samples the two sound levels when it opens, after local audio commands and during regular profile verification (about every two seconds in a stable window). Unchanged text stays on screen without a redraw. Hidden panels do not sample audio. The HUD issues no profile broadcasts, settings writes or recovery file changes.
+
+The single-client test passed with both a simulated panel and the installed Windower `texts.lua` against simulated drawing primitives. Coverage includes drag bounds, reset, profile changes, menu waits, temporary weather, audio edits, Shush, an interrupted audio restore, a renderer failure, zoning and cleanup. In two groups of 12 simulated clients, the first kept the HUD off and the second enabled one panel in every window after the initial checks. Both groups exercised profile broadcasts, focus changes, local mixes, zone transitions and restoration.
+
+**In-game check.** Imoq confirmed that the panel showed SWITCHING during a window switch and BACKGROUND after the switch. The initial screenshot showed all four rows below the status icons. These observations do not measure rendering cost.
+
 ## 0.6.1 · Shush and chat notices · January 1, 2027
 
 **Offline checks.** A simulated client restored a temporary 35% music / 50% effects mix after Shush, then recovered the original 61% / 87% with audio reset. Tests cover an already silent channel, two silent channels, menu edits, a failed second write, retrying an incomplete restore, zoning, stop, unload and recovery after interruption. In two rounds of 12 concurrent processes, each worker muted its own mix and recovered it after focus and profile switches. The Lua tests also check local chat mode 1, inline colors and the color reset. They cannot verify actual log placement or audible output.
