@@ -1,6 +1,12 @@
 # BattleDim testing notes
 
-[Player setup](README.md#get-started) · [Recovery](#recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
+[Player setup](README.md#get-started) · [Recovery](#recovery) · [Audio recovery](#audio-recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
+
+## 0.6.0 · Music and sound effects · January 1, 2027
+
+**In-game check on one Windower 4 client.** Both channels started at 100%. Imoq confirmed that the audible changes worked during play. The game reported music at 0% and then 100%, and sound effects at 25%. We switched away and back while effects were at 25%, then used `//bdim audio reset`. Both channels read back at 100% and both audio journals were clean. High in front and Low in the background continued to switch during this test. We tested audio restoration on zone changes and simultaneous use across multiple clients in simulations only.
+
+**Offline checks.** Tests passed for all 20,402 combinations of starting and target levels across the two channels, volume and focus conflicts, original levels including zero, mute and unmute, menu edits, shutdown and interrupted recovery. Two 12-process runs simulated different levels per client through focus, profile and zone changes. The 050 graphics journal stays unchanged. The audio commands use Gameplay sound entries 9 and 10 from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L31-L32).
 
 ## 0.5.0 · Weather Effects · January 1, 2027
 
@@ -160,6 +166,10 @@ The DLL runs inside the game. A crash or a settings save while a profile is acti
 3. If another edit prevents restoration, use your saved preferences or the original values in the [local log](#local-diagnostics). *Original On rows* counts from 1 (*All effects during battle*) through 18 (*Screen shaking*). Enable only the listed rows, close the menu and retry restoration.
 4. **BLOCKED** can mean a missing or mismatched DLL, an unreadable journal or an unsupported FFXI build. Make sure the Lua and DLL came from the same package. Keep the build checks in place. Resolve recovery with the current version before downgrading.
 
+### Audio recovery
+
+Each channel you adjust uses its own private recovery file ending in `.music.txt` or `.effects.txt`. **AUDIO PENDING** does not block graphics. With the same character in front and the menus closed, check `//bdim audio` and the original levels before using `//bdim audio reset`. An interrupted session never raises a volume automatically on login. If the live level differs from the saved target, recovery preserves that change. If a record is invalid, inspect the private log and the game's Config → Gameplay menu before taking further action.
+
 ## Diagnostic commands
 
 These commands operate on the current client. You can play without using them.
@@ -167,12 +177,13 @@ These commands operate on the current client. You can play without using them.
 | Command | When to use it |
 | --- | --- |
 | `//bdim` or `//bdim status` | Check the local state. In automatic mode, compare the profile and settings with the last log entry. |
-| `//bdim restore` | Recover an interrupted session. Follow [Recovery](#recovery) first. |
+| `//bdim restore` | Recover interrupted graphics settings. Follow [Recovery](#recovery) first. |
+| `//bdim audio` · `//bdim audio reset` | Check or restore sound levels in the current window. See [audio recovery](#audio-recovery). |
 | `//bdim menus` | Log changes in menu classes and menu/chat flags for up to 30 seconds. Repeat to stop. Chat text stays private. |
 | `//bdim focus` | While idle, observe one focus cycle without changing settings. |
 | `//bdim test` | While idle, filter only battle effects for one background cycle and restore them on return. |
 
-The profile commands use Windower IPC. A local profile command can start an idle sender. Remote profile messages affect automatic clients, including those waiting for automatic startup. They leave idle and diagnostic clients alone. A failed broadcast still lets the sender switch locally. A normal logout ends the session. A zone change restores the original settings on departure and resumes switching after arrival when possible.
+Audio commands use only the current client. The profile commands use Windower IPC. A local profile command can start an idle sender. Remote profile messages affect automatic clients, including those waiting for automatic startup. They leave idle and diagnostic clients alone. A failed broadcast still lets the sender switch locally. A normal logout ends the session. A zone change restores the original settings on departure and resumes switching after arrival when possible.
 
 ## Local diagnostics
 
@@ -180,6 +191,7 @@ Local diagnostic logging is enabled by default. BattleDim appends events to `dat
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
 - `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. High uses `0x00000` or `0x20000`. Starting with 0.4.1, medium uses `0x1DC00` or `0x3DC00` to filter the six combinations of party or non-party players acting on monsters, party members or non-party players other than you. In Low, including the default background, the mask is `0x1FFFE` or `0x3FFFE`.
+- `AUDIO` records local volume queries, original levels, verified changes and restoration. A readback confirms the setting. Listening confirms the audible result.
 - `WEATHER requested` records a local shortcut. Look for `weather=1` (On) or `weather=0` (Off) in the next foreground verification. `weatherOverride` marks a temporary choice that differs from the active profile.
 - `PROFILE requested` includes the foreground level, background choice, origin and command scope. Check the values on the affected side after a switch. A change to the opposite side or a repeated request can leave all current settings unchanged.
 - `WAIT` means a requested change was deferred. Use the next verification to establish which mask was actually applied. A wait alone cannot establish why another client slowed down.
@@ -219,7 +231,7 @@ From the repository root, adjust the Windower path and run
 
 The build runs [offline tests](#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
 
-For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim050.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
+For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim060.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
 
 ## Offline tests
 

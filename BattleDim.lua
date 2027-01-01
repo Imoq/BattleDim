@@ -2,11 +2,11 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.5.0'
+_addon.version='0.6.0'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
-local native_version='0.5.0'
+local native_version='0.6.0'
 local root=windower.addon_path..'data/'
 local native,session
 -- Load and login share one delayed startup. Zoning never starts a session.
@@ -190,7 +190,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim050')
+    local ok,m=pcall(require,'_battledim060')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -200,8 +200,12 @@ local function load_native()
 end
 -- One journal per world, character ID and name. Never overwrite a pending
 -- record on startup. A write is allowed only after read-back from disk.
-local function read_note(c)
-    local f=io.open(c.note,'r')
+local function read_note(c,optional)
+    local f,_,code=io.open(c.note,'r')
+    if not f and optional then
+        if code==2 then return 'clean' end
+        return nil
+    end
     if not f then
         local first=io.open(c.note,'a')
         if not first then return end
@@ -230,6 +234,173 @@ local function mark(c,s)
     local closed=f:close()
     return ok and closed and read_note(c)==s
 end
+-- Audio is local, opt-in and independent of the graphics profiles. No audio
+-- calls from the focus timer or IPC. One small recovery file per used fader
+-- keeps a problem with one channel from blocking the other or the visuals.
+local channels={music=10,effects=9}
+local function percent(n)
+    return type(n)=='number' and n>=0 and n<=100 and math.floor(n)==n
+end
+local function mix_file(c,name)
+    return {note=root..c.key..'.'..name..'.txt'}
+end
+local function mix_tag(c,name,base,before,target)
+    return ('audio 060 %s %s %d %d %d'):format(c.key,name,base,before,target)
+end
+local function mix_parse(c,name,s)
+    local a,b,t=s:match('^audio 060 %S+ %S+ (%d+) (%d+) (%d+)$')
+    a,b,t=tonumber(a),tonumber(b),tonumber(t)
+    if percent(a) and percent(b) and percent(t) and s==mix_tag(c,name,a,b,t) then
+        return {base=a,target=t,saved=s}
+    end
+end
+local function audio_ready(c)
+    local i=same(c)
+    return usable(i) and (not c.zone or c.zone==i.zone) and native.ms()>=settle
+        and windower.has_focus()==true
+        and (i.menu_open==false or (i.menu_open==true and native.menu()=='other'))
+end
+local function mix_level(id)
+    local n,why=native.volume(id)
+    if not percent(n) or why~='ready' then return nil,tostring(why) end
+    return n
+end
+local function mix_reset(c,name,manual)
+    local st=c.mix and c.mix[name]
+    if not st and not manual then return true end
+    if not same(c) then return false,'character changed' end
+    local f=mix_file(c,name)
+    local s=read_note(f,true)
+    if not st and s=='clean' then return true end
+    -- After a crash only the final target is unambiguous. Never change
+    -- audio at startup. Only an explicit reset can recover an old record.
+    if not st and s then st=mix_parse(c,name,s) end
+    if not st or s~=st.saved then return false,'check audio journal' end
+    local id=channels[name]
+    local current,reason=mix_level(id)
+    if not current then return false,reason end
+    local result='restored'
+    if current~=st.base then
+        if current==st.target or current==st.before then
+            local i=same(c)
+            if not i or (i.menu_open~=false and
+                (i.menu_open~=true or native.menu()=='gameplay' or native.menu()=='unknown')) then
+                return false,'check the character and close Config > Gameplay'
+            end
+            if manual and not audio_ready(c) then return false,'focus or menu changed' end
+            local reset=manual and native.setvolume or native.resetvolume
+            local after,err=reset(id,current,st.base)
+            if after~=st.base then return false,err or 'reset failed' end
+            current=after
+        else
+            result='kept external edit'
+        end
+    end
+    if not mark(f,'clean') then return false,'check audio journal' end
+    if c.mix then c.mix[name]=nil end
+    record(c,('AUDIO %s %s %d'):format(name,result,current))
+    return true,result
+end
+local function reset_audio(c,which,manual)
+    for _,name in ipairs({'music','effects'}) do
+        if not which or name==which then
+            local ok,done,reason=pcall(mix_reset,c,name,manual)
+            if not ok or not done then
+                report(c,'AUDIO PENDING '..name..' - '..tostring(ok and reason or 'reset error')..
+                    '. Check //bdim audio then //bdim '..name..' reset.')
+            elseif manual and reason=='kept external edit' then
+                say(name..' changed outside BattleDim. Kept that level.')
+            end
+        end
+    end
+end
+local function audio_summary(c,which)
+    local out={}
+    for _,name in ipairs({'music','effects'}) do
+        if not which or name==which then
+            local level,why=mix_level(channels[name])
+            local value=level and level..'%' or 'unavailable ('..why..')'
+            local st=c.mix and c.mix[name]
+            if st then value=value..' (original '..st.base..'%)'
+            else
+                local pending=read_note(mix_file(c,name),true)
+                if pending and pending~='clean' then
+                    local old=mix_parse(c,name,pending)
+                    value=value..(old and (' (pending, original '..old.base..'%, target '..old.target..'%)')
+                        or ' (invalid journal)')
+                end
+            end
+            out[#out+1]=name..' '..value
+        end
+    end
+    report(c,'AUDIO '..table.concat(out,' / ')..' (local)')
+end
+local function set_audio(c,name,request)
+    local id=channels[name]
+    local current,reason=mix_level(id)
+    if not current then return say('Audio unavailable - '..reason) end
+    local f=mix_file(c,name)
+    local s=read_note(f,true)
+    local prev=c.mix and c.mix[name]
+    if not s or s~=(prev and prev.saved or 'clean') then
+        return report(c,'AUDIO PENDING '..name..'. Check //bdim audio and use //bdim '..name..' reset.')
+    end
+    if prev and prev.target~=current then
+        return report(c,'AUDIO '..name..' changed externally. Use //bdim '..name..' reset to keep that level.')
+    end
+    local target=request
+    if request=='off' then target=0 end
+    if request=='on' then
+        target=current>0 and current or (prev and prev.last)
+        if not target then return say('No previous nonzero '..name..' level. Choose a number from 1 to 100.') end
+    end
+    if target==current then return audio_summary(c,name) end
+    local base=prev and prev.base or current
+    local st={base=base,before=current,target=target,last=current>0 and current or nil}
+    st.saved=mix_tag(c,name,base,current,target)
+    if not mark(f,st.saved) then
+        if prev and read_note(f,true)~=s then
+            report(c,'AUDIO PENDING '..name..' journal error. Original '..base..'%.')
+        else report(c,'AUDIO '..name..' journal unavailable. No change.') end
+        return
+    end
+    c.mix=c.mix or {}
+    c.mix[name]=st
+    local value,why,called
+    if audio_ready(c) then value,why,called=native.setvolume(id,current,target)
+    else why,called='focus or menu changed',0 end
+    if value~=target then
+        if called==0 and mark(f,s) then
+            c.mix[name]=prev
+            return report(c,'AUDIO '..name..' unchanged - '..tostring(why))
+        end
+        return report(c,'AUDIO PENDING '..name..' - '..tostring(why)..'. Check //bdim audio then //bdim '..name..' reset.')
+    end
+    st.before=nil -- only the verified level is ours during this session
+    report(c,('AUDIO %s %d%% -> %d%% verified (original %d%%, local)'):format(name,current,target,base))
+end
+local function audio_command(cmd,...)
+    local arg=select(1,...)
+    if type(arg)=='string' then arg=arg:lower() end
+    local which=channels[cmd] and cmd or nil
+    local level=type(arg)=='string' and arg:match('^%d%d?%d?$') and tonumber(arg)
+    if select('#',...)>1 or (arg~=nil and arg~='reset' and
+        (not which or (arg~='on' and arg~='off' and not percent(level)))) then
+        return say(which and ('Use //bdim '..cmd..' [0-100|off|on|reset]') or 'Use //bdim audio [reset]')
+    end
+    local c=session or identity()
+    if not c or not load_native() or not audio_ready(c) then
+        return say('Audio needs the character in front. Finish zoning and close settings.')
+    end
+    if arg==nil then return audio_summary(c,which) end
+    if arg=='reset' then
+        reset_audio(c,which,true)
+        return audio_summary(c,which)
+    end
+    if c.mode~='auto' then return say('Wait for AUTO READY before changing audio.') end
+    set_audio(c,which,level or arg)
+end
+
 local function from_note(c,s)
     local version,mask,fields=(s or ''):match('^pending (%d+) %S+ (%d+) %d+ %d+ ([%d ]+)$')
     if version=='030' or version=='041' or version=='050' then
@@ -291,7 +462,7 @@ local function menu_reason(i)
     if i.menu_open==false then return end
     if i.menu_open==true then
         local state=native.menu()
-        if state=='other' then return end
+        if state=='other' or state=='gameplay' then return end
         if state=='effects' or state=='misc' or state=='misc2' then return state end
     end
     return 'menu-unknown'
@@ -332,6 +503,7 @@ local function release(c,why)
     -- An unavailable diagnostic clock must never prevent restoration.
     if c.held then pcall(end_wait,c,why) end
     c.stable,c.last,c.active,c.verify,c.weather=nil,nil,nil,nil,nil
+    if c.mix then reset_audio(c,nil,false) end
     local ok,done,err=pcall(restore,c,why)
     if ok and done then return true end
     session=nil
@@ -592,6 +764,14 @@ local function start(mode,loginKey,quality,background)
     local ready=mode:upper()..' READY '..c.name..' original '..fmt(c.original)..settings
     record(c,ready..describe(c.view)..'. //bdim stop')
     say(ready..'. //bdim stop')
+    if mode=='auto' then
+        for name in pairs(channels) do
+            local s=read_note(mix_file(c,name),true)
+            if s and s~='clean' then
+                report(c,'AUDIO PENDING '..name..'. Check //bdim audio and use //bdim '..name..' reset.')
+            end
+        end
+    end
     schedule(c)
 end
 local function queue_login(name)
@@ -722,6 +902,12 @@ listen('addon command',function(cmd,...)
     -- Old startup scripts may still send this, even during login or recovery.
     if cmd=='auto' then return end
     if cmd=='weather' then weather(...);return end
+    if channels[cmd] or cmd=='audio' then
+        if not pcall(audio_command,cmd,...) then
+            report(session,'AUDIO error. Check //bdim audio and use //bdim audio reset.')
+        end
+        return
+    end
     if cmd=='status' and boot then
         say('STARTING - waiting for a stable login. //bdim stop to cancel.')
         return
@@ -751,7 +937,7 @@ listen('addon command',function(cmd,...)
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | bg | weather | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | weather | music | effects | audio | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
     local i=windower.ffxi.get_info()

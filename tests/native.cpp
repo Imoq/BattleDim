@@ -2,6 +2,7 @@
 // Only an in-process fake. Never loads POL, FFXI or Windower.
 #include "../src/menu.hpp"
 #include "../src/visual.hpp"
+#include "../src/audio.hpp"
 #include <cstdio>
 #include <cassert>
 #include <vector>
@@ -156,9 +157,96 @@ void test() {
     std::puts("PASS visuals - including blur and weather, all original values, all quality transitions, focus, conflicts, exact restore, metadata and readback");
 }
 }
+void testAudio() {
+    using namespace visualTests;
+    using A=audio::Mode;
+    using F=effects::Focus;
+    void* owner=&entry;
+    Api api{set,info,&owner};
+    int value=-1;
+    bool called=false;
+    auto run=[&](A op,F focus,int expected,int target) {
+        return audio::action(api,op,requested,value,focus,expected,target,called);
+    };
+    auto failed=[&](const char* want,const char* err) {
+        assert(err && !std::strcmp(err,want) && !called && !writes);
+    };
+    reads=writes=0;
+    for (int key:{-1,0,8,11,58,59,64,72,146,168,175,200}) {
+        requested=key;
+        for (A op:{A::probe,A::set,A::reset})
+            failed("invalid-id",run(op,F::front,0,100));
+    }
+    assert(!reads);
+    for (int key:{9,10}) {
+        requested=key;
+        assert(!visual::lookup(key));
+        entry={};
+        entry.key=key; entry.kind=4; entry.maxValue=100; entry.initial=100;
+        result=Result::ok;
+        writes=reads=0;
+        failed("invalid-operation",run(static_cast<A>(99),F::front,0,100));
+        for (A op:{A::set,A::reset}) {
+            for (int bad:{-1,101}) {
+                failed("invalid-expected",run(op,F::front,bad,0));
+                failed("invalid-target",run(op,F::front,0,bad));
+            }
+        }
+        assert(!reads);
+        for (int original=0;original<=100;++original) {
+            entry.value=original;
+            reads=writes=0;
+            assert(!run(A::probe,F::unknown,0,0) && !called && value==original && reads==1);
+            for (F wrong:{F::back,F::unknown})
+                failed("focus-changed",run(A::set,wrong,original,50));
+            for (int target=0;target<=100;++target) {
+                reads=writes=0;
+                const bool change=target!=original;
+                assert(!run(A::set,F::front,original,target) && value==target && called==change);
+                assert(reads==(change?2u:1u) && writes==(change?1u:0u));
+                assert(!run(A::set,F::front,target,target) && !called);
+                assert(!run(A::reset,F::back,target,original) && value==original && called==change);
+                assert(!run(A::reset,F::unknown,target,original) && !called);
+                assert(entry.value==original && writes==(change?2u:0u));
+            }
+        }
+        entry.value=30;
+        writes=0;
+        for (A op:{A::set,A::reset})
+            failed("value-conflict",run(op,F::front,40,50));
+        assert(entry.value==30);
+        for (auto field:{&entry.key,&entry.kind,&entry.minValue,&entry.maxValue,&entry.initial}) {
+            ++*field;
+            assert(run(A::set,F::front,30,50) && !called && !writes);
+            --*field;
+        }
+        for (int bad:{-1,101}) {
+            entry.value=bad;
+            failed("wrong-range",run(A::probe,F::front,0,0));
+        }
+        entry.value=30;
+        api.set=nullptr;
+        failed("no-verified-setter",run(A::set,F::front,30,50));
+        api.set=set;
+        for (A op:{A::set,A::reset}) {
+            for (auto outcome:{Result::reject,Result::stale,Result::missing}) {
+                result=outcome;
+                entry.value=30;
+                reads=writes=0;
+                const auto err=run(op,op==A::set ? F::front : F::unknown,30,50);
+                const auto want=outcome==Result::reject?"setter-failed":
+                    outcome==Result::stale?"readback-failed":"no-entry";
+                assert(err && !std::strcmp(err,want) && called && writes==1 && reads==2);
+            }
+        }
+    }
+    std::puts("PASS audio - effects and music, all 20402 level pairs, focus, reset, conflicts, metadata and readback");
+}
 void testMenu(){
     using ui::Menu;
     assert(ui::classify("menu    fxfilter")==Menu::effects);
+    assert(ui::classify("menu    conf2win")==Menu::gameplay);
+    assert(!std::strcmp(ui::label(Menu::gameplay),"gameplay"));
     assert(ui::classify("menu    conf3win")==Menu::misc);
     assert(ui::classify("menu    conf6win")==Menu::misc2);
     assert(ui::classify("menu    cfilter ")==Menu::other);
@@ -193,11 +281,12 @@ void testMenu(){
     auto duplicate=sample;
     duplicate.insert(duplicate.end(),sample.begin(),sample.end());
     assert(!ui::focusSlot(duplicate.data(),duplicate.size(),base,4));
-    std::puts("PASS menu - Effects, ordinary, ambiguous, inactive, unavailable, malformed and stale windows");
+    std::puts("PASS menu - Gameplay, Effects, ordinary, ambiguous, inactive, unavailable, malformed and stale windows");
 }
 int main() {
     testMenu();
     visualTests::test();
+    testAudio();
     v.key=id; v.kind=4; v.maxValue=-1;
     void* owner=&v;
     Api api{setStub,infoStub,&owner};

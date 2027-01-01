@@ -6,7 +6,9 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.5.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.5.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.5.0.zip.sha256) · [Weather controls](#weather-effects) · [12-client field test](TESTING.md#apollyon-sw3)
+**[Download BattleDim 0.6.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.6.0.zip.sha256) · [Weather controls](#weather-effects) · [12-client field test](TESTING.md#apollyon-sw3)
+
+**New in 0.6.0** · [Adjust music and sound effects](#music-and-sound-effects) in the active window without opening the game menus. Your other clients keep their own volume levels.
 
 Windows · Windower 4 (x86) · Works with or without XIris
 
@@ -18,7 +20,7 @@ The ZIP includes the matching Lua addon and DLL. GitHub's source archives requir
 
 ## Get started
 
-1. [Upgrading?](#upgrading) Back up the previous version first. Extract the `BattleDim` folder from the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim050.dll`.
+1. [Upgrading?](#upgrading) Back up the previous version first. Extract the `BattleDim` folder from the ZIP into `Windower4\addons\`. Check that `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim060.dll` are both present.
 2. Add this one line to `Windower4\scripts\init.txt` to start BattleDim every time you play.
 
    ```text
@@ -100,6 +102,30 @@ Enjoy the snow in Beaucedine Glacier until you need to spot something across the
 
 The shortcut applies **only to the window you're playing**. Switch away, change zones or select a foreground profile again and BattleDim goes back to following the profile automatically. Changing just the background profile leaves your temporary choice in place.
 
+## Music and sound effects
+
+When weapon skills drown out the music in Dynamis, try `//bdim effects 50`. This sets Sound Effects Volume to 50% in **this window only**. The music and battle animations stay as they are. After the fight, `//bdim audio reset` brings back your original mix.
+
+Use these commands in the active window after **AUTO READY**, with the settings menus closed.
+
+| Command | What it does |
+| --- | --- |
+| `//bdim audio` | Show both game volume levels. |
+| `//bdim music 35` | Set Music Volume to 35%. |
+| `//bdim effects 50` | Set Sound Effects Volume to 50%. |
+| `//bdim music` · `//bdim effects` | Check a single channel. |
+| `//bdim music off` · `//bdim music on` | Set music to zero or bring back the last nonzero level. |
+| `//bdim effects reset` | Restore the original sound effects level. |
+| `//bdim audio reset` | Restore both channels without stopping graphics profiles. |
+
+Both `music` and `effects` accept whole numbers from 0 to 100, `off`, `on` or `reset`. For example, if you set music to 35% and then turn it off, `//bdim music on` brings it back at 35%. If the channel was already at zero and has no previous nonzero level, choose a number first.
+
+**How long does it last?** Your mix survives Alt+Tab and graphics profile changes. When you leave the zone, stop BattleDim or unload it normally, each channel returns to the level it had before your first adjustment. If you set a different level manually in the game, BattleDim keeps that edit. Windows volume stays untouched.
+
+**Sound or graphics?** `//bdim effects 50` controls sound in one client. `//bdim bg effects` shows battle animations in background windows across all active clients.
+
+If you see **AUDIO PENDING**, check `//bdim audio` before using `//bdim audio reset` to recover the stored levels. See [audio recovery](TESTING.md#audio-recovery).
+
 ## Multiple clients
 
 With the `init.txt` setup above, each window starts on its own. If you already have several clients open and use Windower's Send addon, `//send @all lua load BattleDim` loads BattleDim on every client receiving Send. Use `//send @all lua unload BattleDim` to unload it on all of them.
@@ -116,7 +142,7 @@ Run `//bdim stop` on each client using the old version. Resolve any **PENDING** 
 
 ## If something looks wrong
 
-- **Check one window** with `//bdim`. **STARTING** means BattleDim is waiting for a stable login. Once active, it shows the current settings. A profile message confirms sending. Check another window to confirm delivery.
+- **Check one window** with `//bdim`. **STARTING** means BattleDim is waiting for a stable login. Once active, it shows the current graphics settings. Use `//bdim audio` for volume levels. A profile message confirms sending. Check another window to confirm delivery.
 - **Waiting for a switch?** Close Config → Effects, Misc. and Misc. 2. BattleDim also waits for an unidentified menu or a zone transition. Background switching normally takes about a second.
 - **BLOCKED or PENDING?** Keep the `data` folder intact and follow [recovery and troubleshooting](TESTING.md#recovery). The DLL supports the FFXI client build tested in December 2026 and January 2027. A game update can require a new build of BattleDim.
 
@@ -128,7 +154,7 @@ Run `//bdim stop` on each client using the old version. Resolve any **PENDING** 
 
 Imoq designed the use case and ran the multibox field tests. Teo (ChatGPT) developed the Lua addon, C++ helper and offline tests with Imoq and helped analyze the logs. SkyDive assisted with controlled visual and focus tests. Thanks to Retroraider for suggesting that avatar auras switch with the active profile.
 
-- The C++ configuration interface, entry layout and lookup patterns were adapted from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/config.lua), copyright © 2025 Ashita Development Team. See also the [visual settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L80-L86) and [filter documentation](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L288-L310).
+- The C++ configuration interface, entry layout and lookup patterns were adapted from [Config by atom0s](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/config.lua), copyright © 2025 Ashita Development Team. See also the [sound settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L31-L32), [visual settings](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L80-L86) and [filter documentation](https://github.com/AshitaXI/Ashita-v4beta/blob/f07db74aec3c5f0523386012969b0a35951374d8/addons/config/README.md#L288-L310).
 - The menu reader follows [XIris](https://github.com/KraturLabs/XIris) by KraturLabs and uses window identifiers from [RaraProjects/metrics](https://github.com/RaraProjects/metrics/blob/3c36097be9cd9567f939418f48cc7a169eee040d/windows/menu.lua#L26-L30).
 - [XI:HQ](https://github.com/NaturalGhast/xihq/blob/a82e04c6e807eef981c17fab0e5d5e60fc3369ab/addon/xihq/modules/ui/gameconfig.lua) provided another example of accessing FFXI configuration. [FrameTamer by AlgarDude](https://github.com/AlgarDude/FrameTamer/blob/main/src/windower.cpp) served as a reference for loading an x86 module with LuaCore.
 

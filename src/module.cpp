@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "menu.hpp"
 #include "visual.hpp"
+#include "audio.hpp"
 #include <cstdio>
 extern "C" {
 struct lua_State;
@@ -57,6 +58,23 @@ template<effects::Mode M> int visualCall(lua_State* L) {
     }
     lua_pushinteger(L,value); lua_pushstring(L,"ready"); return 2;
 }
+template<audio::Mode M> int volumeCall(lua_State* L) {
+    int key=0,value=-1,expected=0,target=0;
+    bool called=false;
+    const char* err=nullptr;
+    if (!numberArg(L,1,key) || !audio::channel(key)) err="invalid-id";
+    else if constexpr (M!=audio::Mode::probe) {
+        if (!numberArg(L,2,expected) || !audio::percent(expected)) err="invalid-expected";
+        else if (!numberArg(L,3,target) || !audio::percent(target)) err="invalid-target";
+    }
+    if (!err) err=audio::guarded(api,M,key,value,expected,target,called);
+    if (err) {
+        lua_pushnil(L); lua_pushstring(L,err);
+        if constexpr (M==audio::Mode::probe) return 2;
+        else { lua_pushinteger(L,called?1:0); return 3; }
+    }
+    lua_pushinteger(L,value); lua_pushstring(L,"ready"); return 2;
+}
 // No window titles, handles or process IDs are exposed or logged.
 // "changed" invalidates a sequence even when the next window is also external.
 const char* classify(HWND h) {
@@ -89,8 +107,8 @@ int diagnostics(lua_State* L){
 }
 int clock_ms(lua_State* L){lua_pushnumber(L,static_cast<double>(GetTickCount64()));return 1;}
 }
-extern "C" int __cdecl luaopen__battledim050(lua_State* L){
-    lua_createtable(L,0,21);
+extern "C" int __cdecl luaopen__battledim060(lua_State* L){
+    lua_createtable(L,0,24);
     auto bind=[L](const char* k,Callback f){lua_pushcclosure(L,f,0);lua_setfield(L,-2,k);};
     bind("menu",menuState); bind("probe",call<effects::Mode::probe>); bind("apply",call<effects::Mode::apply>);
     bind("show",call<effects::Mode::show>); bind("hide",call<effects::Mode::hide>);
@@ -101,6 +119,9 @@ extern "C" int __cdecl luaopen__battledim050(lua_State* L){
     bind("medium",visualCall<effects::Mode::medium>); bind("low",visualCall<effects::Mode::low>);
     bind("back",visualCall<effects::Mode::apply>); bind("reset",visualCall<effects::Mode::restore>);
     bind("bghigh",visualCall<effects::Mode::backHigh>); bind("bgmedium",visualCall<effects::Mode::backMedium>);
-    lua_pushstring(L,"0.5.0");lua_setfield(L,-2,"version");
+    bind("volume",volumeCall<audio::Mode::probe>);
+    bind("setvolume",volumeCall<audio::Mode::set>);
+    bind("resetvolume",volumeCall<audio::Mode::reset>);
+    lua_pushstring(L,"0.6.0");lua_setfield(L,-2,"version");
     return 1;
 }

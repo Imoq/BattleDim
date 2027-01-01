@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 package.cpath = './libs/?.dll'
-local m = require('_battledim050')
-assert(m.version == '0.5.0' and type(m.ms())=='number')
+local m = require('_battledim060')
+assert(m.version == '0.6.0' and type(m.ms())=='number')
 -- The test process has no game. No attempts to change settings.
 local allowed={self=true,other=true,none=true,unknown=true}
 local win,gui,changed=m.focus()
@@ -34,7 +34,7 @@ print('PASS native binding and argument validation')
 local function failed(expected, fn, ...)
     local v,e,called=fn(...)
     assert(v==nil and e==expected, tostring(e)..' expected '..expected)
-    if fn==m.visual then assert(called==nil) else assert(called==0) end
+    if fn==m.visual or fn==m.volume then assert(called==nil) else assert(called==0) end
 end
 assert(type(m.visual)=='function' and type(m.front)=='function'
        and type(m.medium)=='function' and type(m.low)=='function'
@@ -73,3 +73,26 @@ for _,fn in ipairs(setters) do
     failed('invalid-expected',fn,62,25,12)
 end
 print('PASS visual ABI - high, medium and low in both focus states, blur, weather, model 51 restore and no game')
+assert(type(m.volume)=='function' and type(m.setvolume)=='function'
+       and type(m.resetvolume)=='function')
+for _,fn in ipairs({m.volume,m.setvolume,m.resetvolume}) do
+    failed('invalid-id',fn)
+    for _,key in ipairs({false,'9',-1,0,8,9.5,11,58,59,64,72,146,168,175,200,math.huge,0/0}) do
+        failed('invalid-id',fn,key,0,100)
+    end
+end
+for _,key in ipairs({9,10}) do
+    failed('no-ffxi',m.volume,key)
+    for _,fn in ipairs({m.setvolume,m.resetvolume}) do
+        failed('invalid-expected',fn,key)
+        failed('invalid-target',fn,key,0)
+        for _,x in ipairs({false,'0','100',-1,101,1.5,0/0,math.huge}) do
+            failed('invalid-expected',fn,key,x,100)
+            failed('invalid-target',fn,key,0,x)
+        end
+        for value=0,100 do
+            failed('no-ffxi',fn,key,value,100-value)
+        end
+    end
+end
+print('PASS audio ABI - only effects and music, integer levels 0-100 and no game')

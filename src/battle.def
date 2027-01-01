@@ -1,3 +1,3 @@
-LIBRARY _battledim050
+LIBRARY _battledim060
 EXPORTS
-luaopen__battledim050
+luaopen__battledim060

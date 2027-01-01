@@ -8,8 +8,9 @@
 
 namespace ui {
 using effects::dataRange;
-enum class Menu { unknown, other, effects, misc, misc2 };
+enum class Menu { unknown, other, effects, misc, misc2, gameplay };
 inline const char* label(Menu state) {
+    if (state==Menu::gameplay) return "gameplay";
     if (state==Menu::effects) return "effects";
     if (state==Menu::misc) return "misc";
     if (state==Menu::misc2) return "misc2";
@@ -28,6 +29,7 @@ inline const BYTE* focusSlot(const BYTE* code,size_t length,uintptr_t base,size_
 }
 inline Menu classify(const char* id) {
     if (std::memcmp(id,"menu    ",8)) return Menu::unknown;
+    if (!std::memcmp(id+8,"conf2win",8)) return Menu::gameplay;
     if (!std::memcmp(id+8,"fxfilter",8)) return Menu::effects;
     if (!std::memcmp(id+8,"conf3win",8)) return Menu::misc;
     if (!std::memcmp(id+8,"conf6win",8)) return Menu::misc2;

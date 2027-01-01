@@ -49,7 +49,7 @@ local function start(base,behind)
     check(mask==target,'not active')
     if target~=base then check(read():find('pending 050 ',1,true),'missing journal') end
 end
-local m={version='0.5.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.6.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -133,7 +133,7 @@ function m.restore(v,expected)
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim050=m
+package.loaded._battledim060=m
 local sent={}
 windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
@@ -555,7 +555,7 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.5.0 - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.6.0 - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
 mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
 load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
 ev.unload();expect(original);done(0)
@@ -650,4 +650,126 @@ do
     fault='weather-race';cmd('low');run(2500);expectWeather(low,1)
     fault=nil;gain();run(1000);expect(low);cmd('stop');done(42);expect(original)
     print('PASS 050 weather profiles, local toggle, focus and zone reset, no IPC, 041 migration, conflicts and recovery')
+end
+
+-- The sound faders are optional, local and profile-independent. These
+-- fixtures also guard against any sound access from the scheduled loop.
+do
+    local levels={[9]=87,[10]=61}
+    local written,probes,issue=0,0,nil
+    local function file(id)
+        return 'data/6-9876-Aster.'..(id==9 and 'effects' or 'music')..'.txt'
+    end
+    local function line(id)
+        local f=io.open(file(id),'r')
+        if not f then return 'clean' end
+        local v=f:read('*l'); f:close();return v
+    end
+    local function put(id,s)
+        local f=assert(io.open(file(id),'w'));assert(f:write(s..'\n'));assert(f:close())
+    end
+    local function mix(music,effects)
+        check(levels[10]==music and levels[9]==effects,'music '..levels[10]..' effects '..levels[9])
+    end
+    function m.volume(id)
+        probes=probes+1
+        if issue=='no-audio' then return nil,'wrong-range' end
+        if id~=9 and id~=10 then fail('unrecognized audio channel') end
+        return levels[id],'ready'
+    end
+    local function fader(id,before,target,reset)
+        if p.id~=9876 or i.server~=6 or p.name~='Aster' or levels[id]~=before or before==target or
+            target<0 or target>100 or target%1~=0 or not line(id):match('^audio 060 6%-9876%-Aster ') then
+            fail('wrong audio target, owner or missing marker')
+        end
+        if not reset and (not front or i.zoning or i.menu_open) then fail('unsafe audio application') end
+        if issue=='switch' then return nil,'focus-changed',0 end
+        if issue=='reset-blocked' and reset then return nil,'value-conflict',0 end
+        levels[id]=target;written=written+1
+        if issue=='readback' then return nil,'readback-failed',1 end
+        return target,'ready'
+    end
+    function m.setvolume(...) return fader(...) end
+    function m.resetvolume(id,before,target) return fader(id,before,target,true) end
+
+    mask,front=42,true
+    load();run(8000);expect(fg)
+    check(probes==0 and written==0,'audio access on load')
+    local n,v=#sent,visualWrites
+    cmd('audio');last('music 61% / effects 87%')
+    cmd('music');last('music 61%')
+    cmd('effects');last('effects 87%')
+    for _,bad in ipairs({'','101','-1','1.5','0.0','1e1','100%','-0','+4','false','9000',' 7','0x5'}) do
+        cmd('effects',bad);last('Use //bdim effects')
+    end
+    cmd('audio','50');cmd('audio','off');cmd('effects','50','more');cmd('music','reset','extra')
+    cmd('music','61');cmd('effects','on');check(written==0 and #sent==n)
+    cmd('effects','50');last('87% -> 50% verified');mix(61,50)
+    cmd('music','35');cmd('music','OFF');mix(0,50)
+    cmd('music','0');cmd('music','on');mix(35,50)
+    check(written==4 and #sent==n and visualWrites==v,'channel isolation or redundant write')
+    local readsBefore=probes
+    run(10000);lose();run(3000);expect(bg)
+    cmd('music','10');cmd('audio','reset');mix(35,50)
+    gain();run(2500);expect(fg)
+    ev['ipc message']('BattleDim:1:low');run(2500);expect(low)
+    ev['ipc message']('BattleDim:1:music:100');ev['ipc message']('BattleDim:1:effects:off')
+    ev['ipc message']('BattleDim:1:high');run(1500);expect(fg)
+    cmd('weather','off');cmd('weather','on');mix(35,50)
+    check(written==4 and probes==readsBefore and #sent==n,'audio accessed by focus, IPC, weather or timer')
+    cmd('music','reset');mix(61,50);check(line(10)=='clean')
+    cmd('audio','reset');mix(61,87);check(line(9)=='clean')
+    check(written==6 and #sent==n)
+    cmd('effects','off');cmd('effects','on');mix(61,87)
+    cmd('music','100');cmd('effects','0');mix(100,0)
+    -- Never fight a menu edit or cross channels during partial recovery.
+    levels[9]=28;cmd('effects','80');last('changed externally');mix(100,28)
+    cmd('audio','reset');mix(61,28)
+    levels[10]=0;cmd('music','on');last('No previous nonzero');mix(0,28)
+    cmd('music','11');cmd('music','off');cmd('music','on');mix(11,28)
+    cmd('effects','34');lose();run(3000);ev.unload();mix(0,28);done(42)
+    check(line(9)=='clean' and line(10)=='clean')
+    front=true;load();run(8000)
+    i.menu_open=true;menu='gameplay';cmd('effects','off');mix(0,28)
+    i.menu_open=false
+    issue='switch';cmd('music','10');mix(0,28);check(line(10)=='clean')
+    issue='no-audio';cmd('music','50');last('Audio unavailable');run(3000);expect(fg)
+    issue=nil;cmd('effects','31')
+    issue='switch';cmd('effects','50');mix(0,31)
+    issue=nil;cmd('effects','reset');mix(0,28)
+    issue='readback';cmd('music','17');last('AUDIO PENDING');mix(17,28)
+    issue=nil;cmd('audio','reset');mix(0,28)
+    cmd('music','56');cmd('effects','12');i.zoning=true;cmd('music','33');mix(56,12)
+    ev['outgoing chunk'](0x00D);mix(0,28);done(42)
+    i.zoning=false;ev['incoming chunk'](0x00A);run(4000);expect(fg);mix(0,28)
+    cmd('effects','54');cmd('stop');mix(0,28);done(42)
+    cmd('effects','off');last('AUTO READY');mix(0,28)
+    start(42);cmd('music','15');ev['outgoing chunk'](0x00E7,string.rep('\0',6)..string.char(3));mix(0,28);done(42)
+
+    -- A crash leaves the marker on disk. No surprise volume increase on login.
+    levels[10]=82;front=true;load();run(8000)
+    cmd('music','42');cmd('music','off');mix(0,28)
+    queue={};load();run(8000);last('AUDIO PENDING');mix(0,28)
+    cmd('audio');last('original 82%, target 0%')
+    cmd('music','55');last('AUDIO PENDING');mix(0,28)
+    cmd('audio','reset');mix(82,28)
+    cmd('music','42');cmd('music','0');levels[10]=42
+    queue={};load();run(8000);cmd('audio','reset');mix(42,28)
+    cmd('music','off');cmd('effects','0');issue='reset-blocked';ev.unload();mix(0,0);done(42)
+    issue=nil;cmd('audio','reset');mix(42,28)
+    for _,bad in ipairs({'audio 060 6-9876-Other music 90 90 42','audio 060 6-9876-Aster effects 90 90 42',
+                         'audio 060 6-9876-Aster music 101 40 42','truncated'}) do
+        put(10,bad);cmd('audio','reset');mix(42,28);check(line(10)==bad,'invalid journal overwritten')
+    end
+    put(10,'clean');start(42)
+    local fopen=io.open
+    io.open=function(path,how)
+        if how=='w' and path=='./'..file(9) then return nil,'read only',13 end
+        return fopen(path,how)
+    end
+    cmd('effects','5');last('journal unavailable');mix(42,28);io.open=fopen
+    cmd('music','off');p.id=1234;cmd('audio','reset');ev.unload();mix(0,28)
+    p.id=9876;cmd('audio','reset');mix(42,28);cmd('restore');done(42)
+    check(line(9)=='clean' and line(10)=='clean')
+    print('PASS 060 audio - original levels, mute/unmute, local only, no polling, alt-tab, profile, zone, stop, shutdown, recovery and menu edits')
 end

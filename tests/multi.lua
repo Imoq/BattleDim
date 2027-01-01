@@ -4,12 +4,12 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim050')
+local real=require('_battledim060')
 local result,reason=real.probe()
-assert(real.version=='0.5.0' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.6.0' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
 for _,name in ipairs({'visual','front','back','reset','medium','low','hide','partial',
-                     'bgshow','bgpartial','bghigh','bgmedium'}) do assert(type(real[name])=='function',name) end
+                     'bgshow','bgpartial','bghigh','bgmedium','volume','setvolume','resetvolume'}) do assert(type(real[name])=='function',name) end
 assert(type(real.ms())=='number' and type(real.focus())=='string')
 local names={}
 for n=1,12 do names[n]='Player'..string.char(64+n) end
@@ -59,7 +59,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.5.0',ms=function() return clock end}
+local m={version='0.6.0',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -68,6 +68,23 @@ function m.focus()
     return signal,signal,changed
 end
 function m.probe() return mask,'ready' end
+-- Audio is command-driven. No automatic fader access during ordinary play.
+local volumes={[9]=slot+60,[10]=slot+80}
+local soundWrites,soundReads=0,0
+function m.volume(key)
+    soundReads=soundReads+1
+    return volumes[key],'ready'
+end
+local function changeSound(key,current,target,reset)
+    if volumes[key]~=current or target==current or (not reset and not front()) then
+        return fail('unsafe audio change')
+    end
+    volumes[key]=target
+    soundWrites=soundWrites+1
+    return target,'ready'
+end
+function m.setvolume(key,current,target) return changeSound(key,current,target,false) end
+function m.resetvolume(key,current,target) return changeSound(key,current,target,true) end
 local menu='other'
 function m.menu() return menu end
 local function set(base,expected,target,kind)
@@ -116,7 +133,7 @@ function m.back(id,base,expected) return setVisual(id,base,expected,low,false) e
 function m.bghigh(id,base,expected) return setVisual(id,base,expected,high,false) end
 function m.bgmedium(id,base,expected) return setVisual(id,base,expected,medium,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
-package.loaded._battledim050=m
+package.loaded._battledim060=m
 local sent={}
 _addon={}
 windower={addon_path='./',has_focus=front,
@@ -293,13 +310,18 @@ local beforeInvalid=writes()
 for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
                      'BattleDim:1:stop','BattleDim:1:unknown','low','BattleDim:1:bg',
                      'BattleDim:1:bg:','BattleDim:1:bg:high:low','BattleDim:1:bg:stop',
-                     'BattleDim:2:bg:high','Other:1:bg:effects','BattleDim:1:bg:medium extra'}) do
+                     'BattleDim:2:bg:high','Other:1:bg:effects','BattleDim:1:music:0','BattleDim:1:effects:100','BattleDim:1:bg:medium extra'}) do
     emit('ipc message',bad)
     run(2)
     steady('ignore foreign or invalid IPC')
 end
 check(writes()==beforeInvalid and #sent==0,'unexpected IPC activity')
+check(soundWrites==0 and soundReads==0,'implicit audio activity')
 for k=1,#names do
+    if front() then
+        emit('addon command','music','off')
+        emit('addon command','effects',tostring(5+slot))
+    end
     broadcast('medium',medium)
     selectWindow(owner%#names+1)
     run(4)
@@ -321,6 +343,7 @@ for k=1,#names do
     broadcast('high',high)
 end
 checkJournal()
+check(soundWrites==2 and volumes[9]==slot+5 and volumes[10]==0,'local levels changed with focus or profiles')
 table.sort(sent)
 check(table.concat(sent,',')=='BattleDim:1:high,BattleDim:1:high,BattleDim:1:low,BattleDim:1:low,BattleDim:1:medium,BattleDim:1:medium',
       'each worker must originate each profile twice')
@@ -353,6 +376,7 @@ broadcast('bg:effects',high,'effects')
 for _,zone in ipairs({33,291,247}) do
     emit('outgoing chunk',0x00D)
     baseline('pre-zone restore')
+    check(soundWrites==4 and volumes[9]==slot+60 and volumes[10]==slot+80,'restore local mix on zone')
     local atZone=writes()
     i.zoning=true
     run(3)
@@ -403,5 +427,5 @@ check((shown>=4 or original==visible) and (applied>=4 or original==filtered),
 if original~=visible and original~=filtered then
     check(restored>=5,'three zone restores, stop and unload')
 end
-print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d originalWeather=%d simulated=%ds'):format(
+print(('PASS multi slot=%d audio=ok name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d originalWeather=%d simulated=%ds'):format(
     slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,partialWrites,applied,restored,visualWrites,baseVisual[59],clock/1000))
