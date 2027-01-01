@@ -50,11 +50,11 @@ void test() {
     };
     const visual::Setting cases[]={
         {58,0,2,0,2,0,1},{60,25,51,50,50,38,25},{62,0,25,25,25,13,0},
-        {63,0,1,0,0,0,1},{64,0,3,3,3,3,0},{200,0,1,1,1,0,0}
+        {63,0,1,0,0,0,1},{64,0,3,3,3,3,0},{200,0,1,1,1,0,0},{59,0,1,1,1,0,0}
     };
     using F=Focus;
     static_assert(requiredFocus(Mode::backHigh)==F::back && requiredFocus(Mode::backMedium)==F::back);
-    for (int key:{-1,0,57,59,61,65,146,199,201,999}) {
+    for (int key:{-1,0,9,10,57,61,65,146,199,201,999}) {
         requested=key;
         assert(run(Mode::probe,F::unknown,0,0));
         assert(run(Mode::apply,F::back,0,0));
@@ -153,7 +153,7 @@ void test() {
         assert(err && !std::strcmp(err,"invalid-expected") && !called);
     }
     assert(entry.value==39 && !writes);
-    std::puts("PASS visuals - including blur, all original values, all quality transitions, focus, conflicts, exact restore, metadata and readback");
+    std::puts("PASS visuals - including blur and weather, all original values, all quality transitions, focus, conflicts, exact restore, metadata and readback");
 }
 }
 void testMenu(){

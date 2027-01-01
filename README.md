@@ -6,7 +6,7 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.4.3 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.3.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.4.3.zip.sha256) · [12-client field test](TESTING.md#apollyon-sw3)
+**[Download BattleDim 0.5.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.5.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.5.0.zip.sha256) · [Weather controls](#weather-effects) · [12-client field test](TESTING.md#apollyon-sw3)
 
 Windows · Windower 4 (x86) · Works with or without XIris
 
@@ -18,7 +18,7 @@ The ZIP includes the matching Lua addon and DLL. GitHub's source archives requir
 
 ## Get started
 
-1. [Upgrading?](#upgrading) Back up the previous version first. Extract the `BattleDim` folder from the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim043.dll`.
+1. [Upgrading?](#upgrading) Back up the previous version first. Extract the `BattleDim` folder from the ZIP into `Windower4\addons\`. Check for `BattleDim\BattleDim.lua` and `BattleDim\libs\_battledim050.dll`.
 2. Add this one line to `Windower4\scripts\init.txt` to start BattleDim every time you play.
 
    ```text
@@ -35,7 +35,7 @@ Type a profile command **once in one window**, without Send. All active BattleDi
 
 | Command | What you'll see in the active window |
 | --- | --- |
-| `//bdim high` | **High** is the default. See everyone's battle effects, high shadows and avatar auras. |
+| `//bdim high` | **High** is the default. See everyone's battle effects, high shadows, avatar auras and weather effects. |
 | `//bdim medium` | **Medium** keeps your actions, monster actions and effects aimed at you. Fewer characters and effects compete for your attention. |
 | `//bdim low` | **Low** uses the same minimum settings in every window, including the one you're playing. |
 
@@ -49,10 +49,10 @@ Enter one command in any participating window. It sets the background profile fo
 
 | Command | Background settings |
 | --- | --- |
-| `//bdim bg high` | Full High, including all battle effects, shadows and avatar auras. |
+| `//bdim bg high` | Full High, including battle effects, shadows, avatar auras and weather. |
 | `//bdim bg medium` | Medium visuals and selected battle effects. |
-| `//bdim bg effects` | All battle effects with the other six options at Low. |
-| `//bdim bg low` | **Default.** Filter battle effects and minimize the other six settings in background windows. |
+| `//bdim bg effects` | All battle effects with the other settings at Low. |
+| `//bdim bg low` | **Default.** Filter battle effects and minimize the other settings in background windows. |
 
 When you switch to another app, all game windows use the background profile. BattleDim leaves XIris and FPS limits alone. At one rendered frame per second you can miss brief effects even on High. Check `//bdim status` for the foreground profile (`level`), background profile (`bg`) and current local settings.
 
@@ -80,12 +80,25 @@ You can do the same in Besieged or Limbus (especially Apollyon). When the action
 | Footstep Effects | On | On | Off | Off |
 | Animation Frame Rate | Maximum | Maximum | Minimum | Minimum |
 | Avatar and Trust auras (`blureffect`) | On | Off | Off | Off |
+| Weather Effects | On | Off | Off | Off |
 
 Medium hides six categories of actions by other players, inside and outside your party, aimed at monsters or at players other than you. If you want to see a teammate's weapon skill animation, use High. A spell that started while hidden may be over by the time you switch back.
 
-In **Config → Effects**, On means the effect is hidden. BattleDim keeps *All effects during battle* off and preserves *Screen shaking*. The aura setting is FFXI's `/localsettings blureffect`. The animation slider is separate from FPS limits. Weather, textures, colors and XIris settings stay as you set them.
+In **Config → Effects**, On means the effect is hidden. BattleDim keeps *All effects during battle* off and preserves *Screen shaking*. The aura setting is FFXI's `/localsettings blureffect`. The animation slider is separate from FPS limits. Textures, colors and XIris settings stay as you set them.
 
 </details>
+
+## Weather Effects
+
+Enjoy the snow in Beaucedine Glacier until you need to spot something across the ravine. Type `//bdim weather` to clear your view. Type it again to bring the storm back. You can also use `//bdim weather off` or `//bdim weather on` directly.
+
+![Beaucedine Glacier on High. Blowing snow obscures the distant trees and cliff on the left. With Weather Effects off, the same treeline and ravine are clearly visible on the right.](docs/weather.jpg)
+
+*Same camera, same High profile, 12 seconds apart. Only the way this window displays the weather changes. The zone's weather stays the same.*
+
+**High** shows weather, including `//bdim bg high`. **Medium**, **Low** and `//bdim bg effects` hide it.
+
+The shortcut applies **only to the window you're playing**. Switch away, change zones or select a foreground profile again and BattleDim goes back to following the profile automatically. Changing just the background profile leaves your temporary choice in place.
 
 ## Multiple clients
 
@@ -99,7 +112,7 @@ To pause a single client and restore its original settings, use `//bdim stop` th
 
 Run `//bdim stop` on each client using the old version. Resolve any **PENDING** warning before unloading it with `//lua unload BattleDim`. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
 
-**Changed in 0.4.3.** Loading BattleDim now starts switching even if you previously disabled automatic startup. If `init.txt` already loads the addon, you're all set. You can remove any separate activation line from old scripts.
+**Since 0.4.3**, loading BattleDim starts switching even if you previously disabled automatic startup. If `init.txt` already loads the addon, you're all set. You can remove any separate activation line from old scripts.
 
 ## If something looks wrong
 

@@ -2,11 +2,11 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.4.3'
+_addon.version='0.5.0'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
-local native_version='0.4.3'
+local native_version='0.5.0'
 local root=windower.addon_path..'data/'
 local native,session
 -- Load and login share one delayed startup. Zoning never starts a session.
@@ -21,8 +21,8 @@ local function dim(v) return 0x1fffe+visible(v) end
 -- Filter other players -> monsters or other players. Keep every action
 -- from the local player and monsters, and anything aimed at the local player.
 local function partial(v) return 0x1dc00+visible(v) end
--- Format 041 appends the original aura setting to the five 030 values.
--- Only AUTO controls these six native options. The DLL independently
+-- Journals append fields, keeping 030's five, 041's blur and 050's weather.
+-- Only AUTO controls these seven native options. The DLL independently
 -- validates the allowed keys, ranges, profile targets and focus.
 local options={
     {id=58,name='shadow', min=0,max=2, front=2,medium=0,back=1},
@@ -31,6 +31,7 @@ local options={
     {id=63,name='steps',  min=0,max=1, front=0,medium=0,back=1},
     {id=64,name='motion', min=0,max=3, front=3,medium=3,back=0},
     {id=200,name='blur',  min=0,max=1, front=1,medium=0,back=0},
+    {id=59,name='weather',min=0,max=1, front=1,medium=0,back=0},
 }
 local function allowed(o,x)
     return type(x)=='number' and x>=o.min and x<=o.max and x==math.floor(x)
@@ -43,7 +44,7 @@ local function describe(t,labels)
         if v==nil then break end -- error report for a legacy snapshot
         if labels and o.id==58 then v=({[0]='Normal','Off','High'})[v] end
         if labels and o.id==63 then v=v==0 and 'On' or 'Off' end
-        if labels and o.id==200 then v=v==1 and 'On' or 'Off' end
+        if labels and (o.id==200 or o.id==59) then v=v==1 and 'On' or 'Off' end
         names[n]=o.name..'='..v
     end
     return ' '..table.concat(names,' ')
@@ -60,7 +61,7 @@ end
 local function snapshot(c,base)
     local live,err=read_view()
     if not live then return false,err end
-    -- A 030 journal did not own blur. Take the current value in that case.
+    -- An older journal does not own new fields. Capture their live values.
     c.view,c.current={},live
     for n,o in ipairs(options) do
         local v=live[n]
@@ -72,12 +73,13 @@ local function snapshot(c,base)
     return true
 end
 -- Only AUTO owns a background choice. Tests still filter Effects for one cycle.
--- The 'effects' control leaves all six non-Effects options at minimum.
+-- The 'effects' control leaves all seven non-Effects options at minimum.
 local function profile(c,front)
     if front then return c.quality end
     return c.background or 'low'
 end
-local function view_target(o,level)
+local function view_target(o,level,c,front)
+    if front and o.id==59 and c.weather~=nil then return c.weather end
     if level=='high' then return o.front end
     if level=='medium' then return o.medium end
     return o.back
@@ -89,7 +91,9 @@ local function effect_target(c,front)
     return dim(c.original)
 end
 local function level_label(c)
-    return c.quality and (' level='..c.quality..' bg='..c.background) or ''
+    if not c.quality then return '' end
+    local temp=c.weather~=nil and (' weatherOverride='..c.weather) or ''
+    return ' level='..c.quality..' bg='..c.background..temp
 end
 local function check_view(c,front)
     if not c.view then return true,false end
@@ -99,7 +103,7 @@ local function check_view(c,front)
     local level=profile(c,front)
     for n,o in ipairs(options) do
         if t[n]~=c.current[n] then return false,o.name..' changed to '..t[n] end
-        if t[n]~=view_target(o,level) then different=true end
+        if t[n]~=view_target(o,level,c,front) then different=true end
     end
     return true,different
 end
@@ -112,10 +116,15 @@ local function set_view(c,front)
         fn=level=='high' and native.bghigh or level=='medium' and native.bgmedium or native.back
     end
     for n,o in ipairs(options) do
-        local target=view_target(o,level)
+        local target=view_target(o,level,c,front)
         if c.current[n]~=target then
             c.tryIndex,c.tryValue=n,target
-            local v,why,called=fn(o.id,c.view[n],c.current[n])
+            -- A local weather choice uses the same focus-checked setters.
+            local apply=fn
+            if front and o.id==59 and c.weather~=nil then
+                apply=target==1 and native.front or native.low
+            end
+            local v,why,called=apply(o.id,c.view[n],c.current[n])
             if v~=target then
                 if called==0 then
                     c.tryIndex,c.tryValue=nil,nil
@@ -181,7 +190,7 @@ local function load_native()
     if native then return true end
     local prev=package.cpath
     package.cpath=windower.addon_path..'libs/?.dll;'..prev
-    local ok,m=pcall(require,'_battledim043')
+    local ok,m=pcall(require,'_battledim050')
     package.cpath=prev
     if not ok or type(m)~='table' or m.version~=native_version then
         say('BLOCKED - module load/version. No change.');return false
@@ -211,7 +220,7 @@ end
 -- between the native call and its readback. No file writes while steady.
 local function tag(c,v,view,version)
     local tail=c.key..' '..v..' '..visible(v)..' '..dim(v)
-    if view then return 'pending '..(version or '041')..' '..tail..' '..table.concat(view,' ') end
+    if view then return 'pending '..(version or '050')..' '..tail..' '..table.concat(view,' ') end
     return 'pending 021 '..tail
 end
 local function mark(c,s)
@@ -223,8 +232,8 @@ local function mark(c,s)
 end
 local function from_note(c,s)
     local version,mask,fields=(s or ''):match('^pending (%d+) %S+ (%d+) %d+ %d+ ([%d ]+)$')
-    if version=='030' or version=='041' then
-        local count=version=='030' and 5 or #options
+    if version=='030' or version=='041' or version=='050' then
+        local count=version=='030' and 5 or version=='041' and 6 or #options
         local original=tonumber(mask)
         if not valid(original) then return end
         local view={}
@@ -245,7 +254,7 @@ end
 local function owned_effect(value,base,version)
     return value==base or value==dim(base)
         or (version~='020' and value==visible(base))
-        or (version=='041' and value==partial(base))
+        or ((version=='041' or version=='050') and value==partial(base))
 end
 local function restore(c,why)
     if not c.saved then return true end
@@ -322,7 +331,7 @@ end
 local function release(c,why)
     -- An unavailable diagnostic clock must never prevent restoration.
     if c.held then pcall(end_wait,c,why) end
-    c.stable,c.last,c.active,c.verify=nil,nil,nil,nil
+    c.stable,c.last,c.active,c.verify,c.weather=nil,nil,nil,nil,nil
     local ok,done,err=pcall(restore,c,why)
     if ok and done then return true end
     session=nil
@@ -501,10 +510,18 @@ local function switch(c,front,state)
     c.verify=native.ms()+2000
     record(c,state..' verified '..fmt(target)..' original '..fmt(c.original)..describe(c.current)..level_label(c)..(v==target and not needs and ' (unchanged)' or ''))
 end
+-- Weather overrides last for this foreground visit only. Also handle a
+-- missed focus event and a very short trip through another window.
+local function clear_weather(c)
+    if c.weather==nil then return end
+    c.weather=nil
+    c.active,c.stable,c.last=nil,nil,nil
+end
 local function poll(c)
     if leaving then return end
     local now=native.ms()
     local front=windower.has_focus()
+    if front==false and c.weather~=nil then clear_weather(c) end
     if now<settle or type(front)~='boolean' then c.stable=nil;return end
     local state=front and 'FOREGROUND' or 'BACKGROUND'
     if c.held and state~=c.held.target then end_wait(c,'focus-returned',now) end
@@ -657,10 +674,12 @@ local function choose(level,back,remote)
     end
     if c.mode~='auto' then return end
     local prevFront,prevBack=c.quality,c.background
+    local hadWeather=not back and c.weather~=nil
+    if hadWeather then clear_weather(c) end
     select_profile(c,level,back)
     record(c,'PROFILE requested'..level_label(c)..' source='..(remote and 'ipc' or 'local')..
         ' scope='..(back and 'background' or 'foreground'))
-    if prevFront==c.quality and prevBack==c.background then return end
+    if not hadWeather and prevFront==c.quality and prevBack==c.background then return end
     -- Invalidate only the affected side. A pending transition reads the
     -- newest choice after the existing menu, zone and stable-focus checks.
     if (c.active=='FOREGROUND' and prevFront~=c.quality) or
@@ -673,10 +692,36 @@ listen('ipc message',function(message)
     if profiles[message] then choose(profiles[message],false,true)
     elseif backgrounds[message] then choose(backgrounds[message],true,true) end
 end)
+-- Local visibility shortcut. Never broadcast it or write outside the
+-- normal switch path (including the journal, menu and focus checks).
+local function weather(...)
+    local arg=select(1,...)
+    if type(arg)=='string' then arg=arg:lower() end
+    if select('#',...)>1 or (arg~=nil and arg~='on' and arg~='off') then
+        say('Use //bdim weather [on|off]');return
+    end
+    local c=session
+    if not c or c.mode~='auto' or windower.has_focus()~=true or not eligible(c,same(c),true) then
+        say('Weather needs an active client in front. Wait for login and close settings.');return
+    end
+    local normal=c.quality=='high' and 1 or 0
+    local desired=arg=='on' and 1 or arg=='off' and 0 or 1-(c.weather or normal)
+    if desired~=(c.weather or normal) then
+        c.weather=desired~=normal and desired or nil
+        c.active,c.stable,c.last=nil,nil,nil
+        record(c,'WEATHER requested '..desired..level_label(c)..' local')
+        poll(c)
+    end
+    if session~=c then return end
+    local label=desired==1 and 'On' or 'Off'
+    local reason=c.weather~=nil and 'temporary in this window' or 'profile'
+    say('Weather '..label..' ('..reason..(c.active=='FOREGROUND' and ').' or ', waiting for focus).'))
+end
 listen('addon command',function(cmd,...)
     cmd=(cmd or 'status'):lower()
     -- Old startup scripts may still send this, even during login or recovery.
     if cmd=='auto' then return end
+    if cmd=='weather' then weather(...);return end
     if cmd=='status' and boot then
         say('STARTING - waiting for a stable login. //bdim stop to cancel.')
         return
@@ -706,7 +751,7 @@ listen('addon command',function(cmd,...)
         if session then stop('manual') else inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | bg | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | weather | stop | status | restore | test | focus | menus') end
 end)
 listen('load',function()
     local i=windower.ffxi.get_info()
@@ -718,7 +763,9 @@ listen('gain focus',function()
     if session.mode~='auto' then clear_cycle('focus')
     elseif windower.has_focus()==true then poll(session) end
 end)
-listen('lose focus',function() if session then session.stable=nil end end)
+listen('lose focus',function()
+    if session then session.stable=nil;clear_weather(session) end
+end)
 -- Observe transitions only. Never modify, send or cancel packets.
 windower.register_event('outgoing chunk',function(id,original,modified,injected,blocked)
     if injected then return end

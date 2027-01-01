@@ -47,9 +47,9 @@ local function start(base,behind)
     cmd('high');check(msg[#msg-1]:find('AUTO READY',1,true),'start from local profile');run(2500)
     local target=behind and dim(base) or visible(base)
     check(mask==target,'not active')
-    if target~=base then check(read():find('pending 041 ',1,true),'missing journal') end
+    if target~=base then check(read():find('pending 050 ',1,true),'missing journal') end
 end
-local m={version='0.4.3',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
+local m={version='0.5.0',summary=function() return 'G2 S1 I1 P2' end,ms=function()return time end}
 function m.focus()
     local w=signal or (front and 'self' or 'other')
     return w,w,changed
@@ -60,12 +60,12 @@ function m.probe()
 end
 local menu,reads='effects',0
 function m.menu() reads=reads+1;return menu end
-local ids={58,60,62,63,64,200}
-local original={[58]=0,[60]=51,[62]=10,[63]=0,[64]=2,[200]=1}
-local fg={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3,[200]=1}
-local bg={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0}
-local med={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3,[200]=0}
-local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0}
+local ids={58,60,62,63,64,200,59}
+local original={[58]=0,[60]=51,[62]=10,[63]=0,[64]=2,[200]=1,[59]=1}
+local fg={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3,[200]=1,[59]=1}
+local bg={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0,[59]=0}
+local med={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3,[200]=0,[59]=0}
+local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0,[59]=0}
 local live,visualWrites,fault={},0,nil
 local function expect(t)
     for _,id in ipairs(ids) do check(live[id]==t[id],'value for '..id) end
@@ -73,22 +73,27 @@ end
 for _,id in ipairs(ids) do live[id]=original[id] end
 function m.visual(id)
     if fault=='probe' and id==60 then return nil,'wrong-range' end
+    if fault=='weather-probe' and id==59 then return nil,'no-entry' end
     if fault=='blur-probe' and id==200 then return nil,'no-entry' end
     if live[id]==nil then fail('not whitelisted') end
     return live[id],'ready'
 end
 local function edit(id,base,before,desired,wantFront)
     local journal=read()
-    local legacyReset=desired==original and id~=200 and journal:find('pending 030 6-9876-Aster ',1,true)
+    local legacyReset=desired==original and id~=59 and (
+        (id~=200 and journal:find('pending 030 6-9876-Aster ',1,true))
+        or journal:find('pending 041 6-9876-Aster ',1,true))
     if p.id~=9876 or p.name~='Aster' or i.server~=6 or live[id]~=before
-        or not (legacyReset or journal:find('pending 041 6-9876-Aster ',1,true)) then fail('visual ownership') end
+        or not (legacyReset or journal:find('pending 050 6-9876-Aster ',1,true)) then fail('visual ownership') end
     if desired~=original then
         if front~=wantFront or i.zoning
             or (i.menu_open and menu~='other') then fail('unsafe visual switch') end
+        if fault=='weather-race' and id==59 then return nil,'focus-changed',0 end
         if fault=='race' and id==62 then return nil,'focus-changed',0 end
     end
     if live[id]==desired[id] or base~=original[id] then fail('wrong or redundant visual write') end
     live[id]=desired[id];visualWrites=visualWrites+1
+    if id==59 and desired~=original and fault=='weather-write' then return nil,'readback-failed',1 end
     if id==200 and desired~=original and fault=='blur-write' then return nil,'readback-failed',1 end
     if id==62 and desired~=original then
         if fault=='readback' then return nil,'readback-failed',1 end
@@ -105,7 +110,7 @@ function m.bgmedium(id,base,before) return edit(id,base,before,med,false) end
 function m.reset(id,base,before) return edit(id,base,before,original) end
 local function set(v,expected,wantFront,hide,selective)
     if front~=wantFront or (i.menu_open and menu~='other') or not i.logged_in or i.zoning
-        or not read():match('^pending 0[24]1 ') or (selective and not read():match('^pending 041 '))
+        or not (read():match('^pending 050 ') or (not selective and read():match('^pending 021 ')))
         or i.server~=6 or p.id~=9876 or mask~=expected then fail('unsafe application') end
     if mode=='race' then return nil,'focus-changed',0 end
     if mode=='refuse' then return nil,'value-conflict',0 end
@@ -128,7 +133,7 @@ function m.restore(v,expected)
     restores=restores+1;mask=v
     return mask,'ready'
 end
-package.loaded._battledim043=m
+package.loaded._battledim050=m
 local sent={}
 windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
@@ -302,14 +307,14 @@ print('PASS lifecycle - two modes, old journals, identity, zone, unload, crash r
 expect(original)
 local writes=visualWrites
 start(0);expect(fg);local saved=read()
-cmd('status');last('shadow=High models=50 clip=25 steps=On motion=3 blur=On')
-check(saved=='pending 041 6-9876-Aster 0 0 131070 0 51 10 0 2 1','full snapshot')
+cmd('status');last('shadow=High models=50 clip=25 steps=On motion=3 blur=On weather=On')
+check(saved=='pending 050 6-9876-Aster 0 0 131070 0 51 10 0 2 1 1','full snapshot')
 run(5000);check(visualWrites==writes+4,'only changed values')
 for _,editor in ipairs({'misc','misc2'}) do
     i.menu_open=true;menu=editor;lose();run(3000);expect(fg)
     cmd('status');last('WAITING ('..editor..')')
     i.menu_open=false;run(2500);expect(bg)
-    cmd('status');last('shadow=Off models=25 clip=0 steps=Off motion=0 blur=Off')
+    cmd('status');last('shadow=Off models=25 clip=0 steps=Off motion=0 blur=Off weather=Off')
     i.menu_open=true;gain();run(1500);expect(bg)
     i.menu_open=false;run(1000);expect(fg)
 end
@@ -378,7 +383,7 @@ do
             lose();run(2500);expect(bg);check(mask==dim(base))
             gain();run(1000);expect(med);check(mask==partial(base))
             local pending=read()
-            check(pending:sub(-2)==' '..blur,'saved blur preference')
+            check(pending:sub(-4)==' '..blur..' '..original[59],'saved blur preference')
             queue={};loadIdle();last('PENDING')
             mask=partial(base)+1;cmd('restore');last('BLOCKED');expect(med)
             check(read()==pending and mask==partial(base)+1,'foreign mask overwritten')
@@ -406,7 +411,7 @@ do
     for _,blur in ipairs({0,1}) do
         original[200],live[200]=blur,blur
         write(legacy);mask=dim(42)
-        for _,id in ipairs(ids) do if id~=200 then live[id]=bg[id] end end
+        for _,id in ipairs(ids) do if id~=200 and id~=59 then live[id]=bg[id] end end
         cmd('restore');done(42);expect(original)
     end
     print('PASS partial mask, camera, blur, last setter failure, foreign edits and legacy 030 restore')
@@ -535,7 +540,7 @@ for _,base in ipairs({0,0x20001,0x3ffff,42}) do
             mask,front=current,fg
             write(journal(base));load();cmd('auto');run(4000)
             check(mask==current and read()==journal(base),'baseline before stability')
-            run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','041',1)..' 0 51 10 0 2 1','auto resume')
+            run(4500);check(mask==(fg and visible(base) or dim(base)) and read()==journal(base):gsub('021','050',1)..' 0 51 10 0 2 1 1','auto resume')
             cmd('status');last(('original 0x%05X'):format(base))
             logout_request(1,false,false);done(base)
             ev.logout();run(3000);done(base)
@@ -550,25 +555,25 @@ end
 write('clean');mask=14;front=true;load();run(8000);check(mask==0,'autostart at load')
 ev.logout();run(3000);done(14);ev.login('Aster');run(7500);check(mask==0,'second login')
 ev.unload();run(2000);done(14)
-print('PASS 0.4.3 - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
+print('PASS 0.5.0 - login, cancellation, 24 journal resumes, invalid/foreign snapshots, relogin, early stop')
 mask=0;front=false;load();run(8500);expect(bg);queue={};front=true
 load();run(8500);expect(fg);check(read()==saved,'resume preserves originals')
 ev.unload();expect(original);done(0)
 -- The 030 snapshot has only five visual values. Its replacement must
--- capture blur before the first 041 edit, including a stored zero.
+-- capture blur and weather before the first 050 edit, including a stored zero.
 for _,blur in ipairs({0,1}) do
     original[200],live[200]=blur,blur
     local legacy=journal(42):gsub('021','030',1)..' 0 51 10 0 2'
-    for _,id in ipairs(ids) do if id~=200 then live[id]=bg[id] end end
+    for _,id in ipairs(ids) do if id~=200 and id~=59 then live[id]=bg[id] end end
     write(legacy);mask=dim(42);front=true;load();run(8500);expect(fg)
-    local upgraded=legacy:gsub('030','041',1)..' '..blur
+    local upgraded=legacy:gsub('030','050',1)..' '..blur..' '..original[59]
     check(mask==visible(42) and read()==upgraded,'legacy blur capture')
     cmd('medium');run(1000);expect(med);check(mask==partial(42))
     queue={};load();run(8500);expect(fg)
     check(mask==visible(42) and read()==upgraded,'auto resume from medium')
     ev.unload();run(2000);done(42);expect(original)
 end
-print('PASS 030 migration, 041 login recovery, medium interruption and original preferences including 51 models')
+print('PASS 030 migration, 050 login recovery, medium interruption and original preferences including 51 models')
 
 -- Old opt-in files no longer control activation. Do not edit user files.
 for _,v in ipairs({'auto','off'}) do
@@ -579,3 +584,70 @@ for _,v in ipairs({'auto','off'}) do
     local f=assert(io.open('data/autostart.txt','r'));check(f:read('*l')==v);f:close()
 end
 print('PASS 043 stale startup preferences ignored and unchanged')
+
+-- Weather is the seventh visual. Both original values must survive an
+-- interruption, including when upgrading the six-value journal from 0.4.3.
+do
+    local base=42
+    local function expectWeather(t,weather)
+        for _,id in ipairs(ids) do
+            check(live[id]==(id==59 and weather or t[id]),'weather affected '..id)
+        end
+    end
+    for _,value in ipairs({0,1}) do
+        original[59],live[59]=value,value
+        mask,front=base,true
+        local old=journal(base):gsub('021','041',1)..' 0 51 10 0 2 1'
+        local new=old:gsub('041','050',1)..' '..value
+        for _,id in ipairs(ids) do if id~=59 then live[id]=med[id] end end
+        mask=partial(base);write(old)
+        loadIdle();last('PENDING');cmd('restore');done(base);expect(original)
+        for _,id in ipairs(ids) do if id~=59 then live[id]=med[id] end end
+        mask=partial(base);write(old)
+        load();run(8000);expect(fg);check(read()==new,'041 migration')
+        cmd('weather','off');expectWeather(fg,0)
+        queue={};load();run(8000);expect(fg);check(read()==new,'temporary override survived login')
+        ev.unload();run(1500);done(base);expect(original)
+
+        start(base)
+        local n,before,logpos=#sent,visualWrites,#diagnostics()
+        cmd('weather');expectWeather(fg,0)
+        cmd('status');last('weather=Off')
+        check(mask==visible(base) and read()==new and visualWrites==before+1,'not a weather-only change')
+        cmd('weather','OFF');cmd('weather','bad');cmd('weather','on','extra');run(3000)
+        check(visualWrites==before+1 and #sent==n,'redundant or malformed shortcut')
+        cmd('weather');expect(fg);cmd('weather','off');cmd('weather','on');expect(fg)
+        check(diagnostics():sub(logpos+1):find('weather=0',1,true),'weather missing from log')
+        cmd('weather');lose();gain();run(750);expect(fg)
+        cmd('weather');lose();run(2500);expect(bg)
+        cmd('weather','on');run(500);expect(bg)
+        gain();run(1000);expect(fg)
+        cmd('weather');front=false;run(3000);expect(bg);front=true;run(750);expect(fg)
+        cmd('weather');ev['zone change'](i.zone);done(base);expect(original)
+        run(3250);expect(fg)
+        cmd('weather','off');ev['ipc message']('BattleDim:1:bg:high');expectWeather(fg,0)
+        lose();run(2500);expect(fg);gain();run(750);expect(fg)
+        cmd('weather');ev['ipc message']('BattleDim:1:high');expect(fg)
+        ev['ipc message']('BattleDim:1:medium');expect(med)
+        cmd('weather','on');expectWeather(med,1);check(mask==partial(base))
+        ev['ipc message']('BattleDim:1:low');expect(low)
+        check(#sent==n,'weather IPC or profile echo')
+        cmd('high');expect(fg)
+        i.menu_open,menu=true,'misc';cmd('weather','off');run(1500);expect(fg)
+        i.menu_open=false;run(750);expect(fg)
+        cmd('weather','off');ev.unload();run(1000);expect(original);done(base)
+        cmd('weather');run(1000);expect(original);done(base)
+    end
+    -- Reject corrupt old/new snapshots. Do not accidentally give a 041
+    -- recovery authority over weather.
+    local old=journal(42):gsub('021','041',1)..' 0 51 10 0 2 1'
+    for _,bad in ipairs({old..' 0',old:gsub('041','050',1),old:gsub('041','050',1)..' 2'}) do
+        write(bad);cmd('restore');last('BLOCKED');check(read()==bad);expect(original)
+    end
+    write('clean')
+    fault='weather-probe';cmd('high');last('BLOCKED');done(42);expect(original)
+    fault='weather-write';cmd('low');run(2500);last('STOP');expect(original);done(42)
+    fault='weather-race';cmd('low');run(2500);expectWeather(low,1)
+    fault=nil;gain();run(1000);expect(low);cmd('stop');done(42);expect(original)
+    print('PASS 050 weather profiles, local toggle, focus and zone reset, no IPC, 041 migration, conflicts and recovery')
+end

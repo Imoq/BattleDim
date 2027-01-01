@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 package.cpath = './libs/?.dll'
-local m = require('_battledim043')
-assert(m.version == '0.4.3' and type(m.ms())=='number')
+local m = require('_battledim050')
+assert(m.version == '0.5.0' and type(m.ms())=='number')
 -- The test process has no game. No attempts to change settings.
 local allowed={self=true,other=true,none=true,unknown=true}
 local win,gui,changed=m.focus()
@@ -43,11 +43,11 @@ assert(type(m.visual)=='function' and type(m.front)=='function'
 local setters={m.front,m.medium,m.low,m.back,m.bghigh,m.bgmedium,m.reset}
 for _,fn in ipairs({m.visual,m.front,m.medium,m.low,m.back,m.bghigh,m.bgmedium,m.reset}) do
     failed('invalid-id',fn)
-    for _,key in ipairs({false,'58',0,57,59,61,65,146,199,201,58.5,-1,math.huge,0/0}) do
+    for _,key in ipairs({false,'58',0,9,10,57,61,65,146,199,201,58.5,-1,math.huge,0/0}) do
         failed('invalid-id',fn,key,0,0)
     end
 end
-for _,spec in ipairs({{58,0,2},{60,25,51},{62,0,25},{63,0,1},{64,0,3},{200,0,1}}) do
+for _,spec in ipairs({{58,0,2},{60,25,51},{62,0,25},{63,0,1},{64,0,3},{200,0,1},{59,0,1}}) do
     local key,low,high=spec[1],spec[2],spec[3]
     failed('no-ffxi',m.visual,key)
     for _,fn in ipairs(setters) do
@@ -72,4 +72,4 @@ for _,fn in ipairs(setters) do
     failed('no-ffxi',fn,62,25,13)
     failed('invalid-expected',fn,62,25,12)
 end
-print('PASS visual ABI - high, medium and low in both focus states, blur, model 51 restore and no game')
+print('PASS visual ABI - high, medium and low in both focus states, blur, weather, model 51 restore and no game')

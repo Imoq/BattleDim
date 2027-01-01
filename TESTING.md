@@ -2,6 +2,14 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.5.0 · Weather Effects · January 1, 2027
+
+All 12 Windower clients started 0.5.0. We tested the [weather shortcut](README.md#weather-effects) in one foreground client during a snowstorm in Beaucedine Glacier. We turned Weather Effects off and back on twice without changing zones. The snow cleared and returned in place. Each of the four requests had a matching readback in the same logged second. The battle filter mask and the other six visual settings stayed the same throughout.
+
+The [screenshots](docs/weather.jpg) show the first switch from On to Off, 12 seconds between captures. Both use the same crop, with the game interface outside the frame. The interval between screenshots is not a latency measurement. With the shortcut back on the High default, switching away, returning and switching away again produced weather values of 0, 1 and 0 under High / Low. This was a visibility test. We did not measure CPU or GPU savings.
+
+Offline tests covered both original weather values, local toggles, focus and zone resets, profile reselection, isolation between clients, journal upgrades and restoration. Two rounds of 12 concurrent test processes exercised the profiles with simulated game state.
+
 ## 0.4.3 · Start on load · January 1, 2027
 
 A fresh install now follows the same startup path as a client that previously opted in. After loading in game or receiving a login event, BattleDim checks that the character and zone are stable before saving the original settings. A zone change alone cannot restart a paused session.
@@ -106,10 +114,13 @@ These checks tell us which settings FFXI reported. They cannot tell us whether e
 | steps | Footstep Effects | 0 (On) | 0 (On) | 1 (Off) |
 | motion | Animation Frame Rate | 3 | 3 | 0 |
 | blur | Avatar and Trust auras (0.4.1) | 1 | 0 | 0 |
+| weather | Weather Effects (0.5.0) | 1 | 0 | 0 |
 
 Normal shadows use 0. We compared native ranges, saved settings and menu captures to infer the shadow mapping. The motion values are FFXI slider positions. They do not specify an FPS cap.
 
-The 041 recovery line adds the original blur value to the 030 record, which stores the original Effects mask, its visible and filtered targets, and the first five visual settings above. Older journals retain their original meaning. A medium mask is derived from the saved Screen shaking bit and is accepted as a temporary target only for 041. Upgrading from 030 captures the current blur preference. Each client tracks its own last confirmed values during a switch. A focus change midway can leave a partial profile until the next eligible update. For a conflict, follow the [recovery instructions](#recovery). Keep the version that created the journal available until recovery succeeds. A verified 021 journal from 0.2.1 through 0.2.3 can resume with its original Effects mask and the current visual settings.
+The 050 recovery record appends the original Weather Effects value to the 041 record. The 041 record added blur to the 030 record, which held the Effects mask, the visible and filtered targets and the first five visual settings. Upgrades keep saved preferences and read any missing settings from the client. Only 041 and 050 recognize a Medium mask derived from the original Screen shaking bit as a temporary target.
+
+Each client tracks its own last confirmed values during a switch. A focus change midway can leave a partial profile until the next eligible update. For a conflict, follow the [recovery instructions](#recovery). Keep the version that created the journal available until recovery succeeds. A verified 021 journal from 0.2.1 through 0.2.3 can resume with its original Effects mask and the current visual settings.
 
 ## Earlier versions
 
@@ -145,7 +156,7 @@ The sessions differed in system load, combat and focus changes. Some characters 
 The DLL runs inside the game. A crash or a settings save while a profile is active can leave temporary values in place. Before the first change, BattleDim records the character's original settings in a local recovery journal. A `pending` entry on disk is normal during automatic switching. A **PENDING** warning in chat means recovery needs attention.
 
 1. Keep `data\` intact. Bring the same character to the foreground, wait for zoning to finish and close the settings menus. Check `//bdim status`. If switching is still active, run `//bdim stop` first.
-2. For a pending journal, use `//bdim restore`. Verify **Config → Effects, Misc. and Misc. 2** and the original aura setting. Stop and normal unload both attempt to restore each character's own preferences.
+2. For a pending journal, use `//bdim restore`. Verify **Config → Effects, Misc. and Misc. 2** including Weather Effects, plus the original aura setting. Stop and normal unload both attempt to restore each character's own preferences.
 3. If another edit prevents restoration, use your saved preferences or the original values in the [local log](#local-diagnostics). *Original On rows* counts from 1 (*All effects during battle*) through 18 (*Screen shaking*). Enable only the listed rows, close the menu and retry restoration.
 4. **BLOCKED** can mean a missing or mismatched DLL, an unreadable journal or an unsupported FFXI build. Make sure the Lua and DLL came from the same package. Keep the build checks in place. Resolve recovery with the current version before downgrading.
 
@@ -169,6 +180,7 @@ Local diagnostic logging is enabled by default. BattleDim appends events to `dat
 
 - Log lines use local wall time to the second. Startup, manual status checks, mode changes, waits, zone transitions, verified masks, restoration and error paths help reconstruct what happened. An unchanged target can be verified without a write. Idle polls do not continuously write samples.
 - `FOREGROUND verified` and `BACKGROUND verified` record the effective and original masks. Bit 0 is **All effects during battle**, bits 1–16 are category filters and bit 17 is **Screen shaking**. High uses `0x00000` or `0x20000`. Starting with 0.4.1, medium uses `0x1DC00` or `0x3DC00` to filter the six combinations of party or non-party players acting on monsters, party members or non-party players other than you. In Low, including the default background, the mask is `0x1FFFE` or `0x3FFFE`.
+- `WEATHER requested` records a local shortcut. Look for `weather=1` (On) or `weather=0` (Off) in the next foreground verification. `weatherOverride` marks a temporary choice that differs from the active profile.
 - `PROFILE requested` includes the foreground level, background choice, origin and command scope. Check the values on the affected side after a switch. A change to the opposite side or a repeated request can leave all current settings unchanged.
 - `WAIT` means a requested change was deferred. Use the next verification to establish which mask was actually applied. A wait alone cannot establish why another client slowed down.
 - `RESTORED` records a verified return to the snapshot. Check any `PENDING` or `BLOCKED` message before starting again. [Recovery instructions](#recovery) cover interrupted sessions.
@@ -207,13 +219,13 @@ From the repository root, adjust the Windower path and run
 
 The build runs [offline tests](#offline-tests) using your `plugins\LuaCore.dll`. Omit `-Windower` to build and run only the native tests. The script does not install anything.
 
-For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim043.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
+For a manual install, copy `BattleDim.lua` to `Windower4\addons\BattleDim\` and `_battledim050.dll` from the build output to `Windower4\addons\BattleDim\libs\`. Create a writable `data\` directory next to `libs\`. Keep the entire existing data directory on upgrades. Follow the [player instructions](README.md#get-started) to load the addon.
 
 ## Offline tests
 
 [Build instructions](#build-from-source) cover the prerequisites. The build uses a separate output folder.
 
-- Native tests cover every one of the 262,144 possible 18-bit masks, focus and value conflicts, readback, and synthetic client layouts. Visual tests cover every original value of the six options, incorrect keys and metadata, focus races, failed setters and exact restoration.
+- Native tests cover every one of the 262,144 possible 18-bit masks, focus and value conflicts, readback, and synthetic client layouts. Visual tests cover every original value of the seven options, incorrect keys and metadata, focus races, failed setters and exact restoration.
 - With a local Windower installation, a 32-bit host loads the built module through LuaCore and checks its exports and input validation. A simulated client then exercises the addon, including session ownership, interrupted writes, old and current journals, partial transitions, chat input, menu holds, zone changes, manual edits, stop and unload.
 - Two rounds of 12 concurrent processes share an isolated test directory using synthetic identities and different starting masks and visual settings. The two sets include matching targets, intermediate values and a 51-model original. Each loads the real DLL, then exercises game-dependent operations against a test double.
 

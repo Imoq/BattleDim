@@ -31,14 +31,14 @@ try {
     Invoke-Builder lib @('/nologo','/machine:x86','/def:src\LuaCore.def',"/out:$import")
     Invoke-Builder cl ($common+@('tests\native.cpp',"/Fo$OutDir\native.obj","/Fe$OutDir\native.exe"))
     Invoke-OfflineTest "$OutDir\native.exe" @()
-    Invoke-Builder cl ($common+@('/LD','src\module.cpp',"/Fo$OutDir\module.obj","/Fe$OutDir\_battledim043.dll",$import,'user32.lib','/link','/DEF:src\battle.def',"/IMPLIB:$OutDir\_battledim043.lib",'/DYNAMICBASE','/NXCOMPAT'))
+    Invoke-Builder cl ($common+@('/LD','src\module.cpp',"/Fo$OutDir\module.obj","/Fe$OutDir\_battledim050.dll",$import,'user32.lib','/link','/DEF:src\battle.def',"/IMPLIB:$OutDir\_battledim050.lib",'/DYNAMICBASE','/NXCOMPAT'))
     if ($Windower) {
         $core=Join-Path $Windower 'plugins\LuaCore.dll'
         if(!(Test-Path -LiteralPath $core)){throw 'Missing Windower LuaCore.dll'}
         $testDir=Join-Path $OutDir ('offline-'+[guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $testDir | Out-Null
         New-Item -ItemType Directory -Path "$testDir\libs" | Out-Null
-        Copy-Item -LiteralPath "$OutDir\_battledim043.dll" -Destination "$testDir\libs"
+        Copy-Item -LiteralPath "$OutDir\_battledim050.dll" -Destination "$testDir\libs"
         if (Test-Path -LiteralPath '.\BattleDim.lua'){ Copy-Item -LiteralPath '.\BattleDim.lua' -Destination $testDir }
         Invoke-Builder cl ($common+@('tests\host.cpp',"/Fo$OutDir\host.obj","/Fe$testDir\test-host.exe",$import))
         $env:PATH=(Split-Path -LiteralPath $core)+';'+$env:PATH
@@ -59,5 +59,5 @@ try {
             } finally { $env:BD_MIXED_MASKS=$prevMasks }
         } finally { Pop-Location }
     }
-    Write-Host "Built $OutDir\_battledim043.dll. Nothing installed."
+    Write-Host "Built $OutDir\_battledim050.dll. Nothing installed."
 } finally { $env:PATH=$oldPath; $env:INCLUDE=$oldInclude; $env:LIB=$oldLib; Pop-Location }

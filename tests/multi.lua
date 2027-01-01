@@ -4,9 +4,9 @@
 -- Load the real production DLL into each worker, in parallel. No game
 -- exists in the test hosts. Use the fake only for calls requiring FFXI.
 package.cpath='./libs/?.dll'
-local real=require('_battledim043')
+local real=require('_battledim050')
 local result,reason=real.probe()
-assert(real.version=='0.4.3' and result==nil and reason=='no-ffxi')
+assert(real.version=='0.5.0' and result==nil and reason=='no-ffxi')
 assert(type(real.apply)=='function' and type(real.show)=='function' and type(real.restore)=='function')
 for _,name in ipairs({'visual','front','back','reset','medium','low','hide','partial',
                      'bgshow','bgpartial','bghigh','bgmedium'}) do assert(type(real[name])=='function',name) end
@@ -34,15 +34,18 @@ local clock,owner,lastOwner=0,3,nil
 local mask,applied,shown,restored,failed=original,0,0,0,nil
 -- Independent expected values. Include complete preset matches as well as
 -- mixed and intermediate values that must survive every zone and restart.
-local high={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3,[200]=1}
-local medium={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3,[200]=0}
-local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0}
+local high={[58]=2,[60]=50,[62]=25,[63]=0,[64]=3,[200]=1,[59]=1}
+local medium={[58]=0,[60]=38,[62]=13,[63]=0,[64]=3,[200]=0,[59]=0}
+local low={[58]=1,[60]=25,[62]=0,[63]=1,[64]=0,[200]=0,[59]=0}
 local masksByProfile={[high]=visible,[medium]=partial,[low]=filtered}
 local initialProfile=slot==1 and high or slot==2 and low or slot==7 and medium or {
     [58]=slot%3,[60]=slot==12 and 51 or 25+slot,[62]=(slot*7)%26,
-    [63]=slot%2,[64]=slot%4,[200]=math.floor(slot/2)%2}
+    [63]=slot%2,[64]=slot%4,[200]=math.floor(slot/2)%2,[59]=math.floor((slot-1)/2)%2}
 local baseVisual,current,visualWrites={},{},0
 for id,v in pairs(initialProfile) do baseVisual[id],current[id]=v,v end
+-- Six players start with weather on and six off. Reverse every player's
+-- preference in the second cohort, including the old Effects-only journals.
+if mixed then baseVisual[59],current[59]=1-baseVisual[59],1-current[59] end
 local partialWrites=0
 local function writes() return applied+shown+partialWrites+restored+visualWrites end
 local events,queue,lastMessage={},{},'(no message)'
@@ -56,7 +59,7 @@ local function fail(reason)
     failed=failed or reason
     return nil,reason,0
 end
-local m={version='0.4.3',ms=function() return clock end}
+local m={version='0.5.0',ms=function() return clock end}
 function m.summary() return 'G2 S1 I1 P2' end
 function m.focus()
     local signal=front() and 'self' or 'other'
@@ -113,7 +116,7 @@ function m.back(id,base,expected) return setVisual(id,base,expected,low,false) e
 function m.bghigh(id,base,expected) return setVisual(id,base,expected,high,false) end
 function m.bgmedium(id,base,expected) return setVisual(id,base,expected,medium,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
-package.loaded._battledim043=m
+package.loaded._battledim050=m
 local sent={}
 _addon={}
 windower={addon_path='./',has_focus=front,
@@ -214,8 +217,8 @@ local function checkJournal()
     local f=assert(io.open('data/'..key..'.txt','r'))
     local line=f:read('*l')
     f:close()
-    local expected=table.concat({'pending 041',key,original,visible,filtered,baseVisual[58],baseVisual[60],
-        baseVisual[62],baseVisual[63],baseVisual[64],baseVisual[200]},' ')
+    local expected=table.concat({'pending 050',key,original,visible,filtered,baseVisual[58],baseVisual[60],
+        baseVisual[62],baseVisual[63],baseVisual[64],baseVisual[200],baseVisual[59]},' ')
     check(line==expected,'profile switches lost the original snapshot')
 end
 if mixed then
@@ -278,9 +281,9 @@ for round=1,4 do
         i.menu_open,i.chat_open=false,false
         run(8)
         steady('combat rotation '..round..'/'..k)
-        -- High and background differ in all six visual settings. The mask
+        -- High and background differ in all seven visual settings. The mask
         -- changes once as well. Other clients keep their background profile.
-        check(writes()-before==((previous or front()) and 7 or 0),'redundant rotation writes')
+        check(writes()-before==((previous or front()) and 8 or 0),'redundant rotation writes')
     end
 end
 -- Every client sends while focused and later becomes a recipient. Rotate
@@ -400,5 +403,5 @@ check((shown>=4 or original==visible) and (applied>=4 or original==filtered),
 if original~=visible and original~=filtered then
     check(restored>=5,'three zone restores, stop and unload')
 end
-print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d simulated=%ds'):format(
-    slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,partialWrites,applied,restored,visualWrites,clock/1000))
+print(('PASS multi slot=%d name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d originalWeather=%d simulated=%ds'):format(
+    slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,partialWrites,applied,restored,visualWrites,baseVisual[59],clock/1000))

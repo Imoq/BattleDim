@@ -89,7 +89,7 @@ int diagnostics(lua_State* L){
 }
 int clock_ms(lua_State* L){lua_pushnumber(L,static_cast<double>(GetTickCount64()));return 1;}
 }
-extern "C" int __cdecl luaopen__battledim043(lua_State* L){
+extern "C" int __cdecl luaopen__battledim050(lua_State* L){
     lua_createtable(L,0,21);
     auto bind=[L](const char* k,Callback f){lua_pushcclosure(L,f,0);lua_setfield(L,-2,k);};
     bind("menu",menuState); bind("probe",call<effects::Mode::probe>); bind("apply",call<effects::Mode::apply>);
@@ -101,6 +101,6 @@ extern "C" int __cdecl luaopen__battledim043(lua_State* L){
     bind("medium",visualCall<effects::Mode::medium>); bind("low",visualCall<effects::Mode::low>);
     bind("back",visualCall<effects::Mode::apply>); bind("reset",visualCall<effects::Mode::restore>);
     bind("bghigh",visualCall<effects::Mode::backHigh>); bind("bgmedium",visualCall<effects::Mode::backMedium>);
-    lua_pushstring(L,"0.4.3");lua_setfield(L,-2,"version");
+    lua_pushstring(L,"0.5.0");lua_setfield(L,-2,"version");
     return 1;
 }
