@@ -183,15 +183,34 @@ local function steady(label,quality,background)
     check(mask==targetMask,label)
     profileIs(target,label)
 end
+-- Only the focused worker in the mixed cohort uses the interactive HUD.
+local function click(x,y)
+    check(mixed and front() and #(events.mouse or {})==1,'expected one focused HUD handler')
+    emit('mouse',1,x,y,0,false)
+    emit('mouse',2,x,y,0,false)
+end
+local function toggleSound(cmd)
+    local before=#sent
+    if mixed then
+        click(210,232)
+        emit('mouse',0,0,0,0,false)
+    else emit('addon command',cmd) end
+    check(#sent==before,'local audio control broadcast')
+end
 -- All workers replay the same ordered broadcasts. Exactly one worker
 -- originates each message and the other eleven simulate Windower delivery.
-local function broadcast(level,profile,background)
+local function broadcast(level,profile,background,choiceX)
     local wire='BattleDim:1:'..level
     local sentBefore,was=#sent,writes()
     local target,targetMask=wanted(profile,background)
     local changes=mask==targetMask and 0 or 1
     for id,v in pairs(target) do if current[id]~=v then changes=changes+1 end end
-    if front() and level:sub(1,3)=='bg:' then emit('addon command','bg',level:sub(4))
+    if front() and mixed and choiceX then
+        click(level:sub(1,3)=='bg:' and 190 or 80,192)
+        check(#sent==sentBefore and writes()==was,'opening a profile picker changed settings')
+        click(choiceX,192)
+        emit('mouse',0,0,0,0,false)
+    elseif front() and level:sub(1,3)=='bg:' then emit('addon command','bg',level:sub(4))
     elseif front() then emit('addon command',level)
     else emit('ipc message',wire) end
     run(3)
@@ -371,14 +390,14 @@ for k=1,#names do
     if front() then
         emit('addon command','music','off')
         emit('addon command','effects',tostring(5+slot))
-        emit('addon command','shush')
+        toggleSound('shush')
         check(volumes[9]==0 and volumes[10]==0,'mute local effects only when music already silent')
     end
-    broadcast('medium',medium)
+    broadcast('medium',medium,nil,134)
     selectWindow(owner%#names+1)
     run(4)
     steady('medium followed focus',medium)
-    broadcast('low',low)
+    broadcast('low',low,nil,206)
     local beforeLow=writes()
     selectWindow(owner%#names+1)
     run(4)
@@ -405,10 +424,10 @@ check(partialWrites>=2,'partial masks not exercised')
 -- on the other eleven turns. Keep the previously selected foreground.
 for k=1,#names do
     if front() then
-        emit('addon command','unmute')
+        toggleSound('unmute')
         check(soundWrites==4 and volumes[9]==slot+5 and volumes[10]==0,'lost the client-specific pre-shush mix')
     end
-    broadcast('bg:effects',high,'effects')
+    broadcast('bg:effects',high,'effects',162)
     broadcast('bg:medium',high,'medium')
     broadcast('bg:high',high,'high')
     broadcast('medium',medium,'high')
@@ -416,14 +435,14 @@ for k=1,#names do
     run(4)
     steady('independent settings after focus switch',medium,'high')
     broadcast('high',high,'high')
-    broadcast('bg:low',high,'low')
+    broadcast('bg:low',high,'low',218)
     checkJournal()
 end
 -- The emergency command must win even when the foreground is already low.
 broadcast('bg:high',high,'high')
 broadcast('low',low,'low')
 broadcast('bg:medium',low,'medium')
-broadcast('low',low,'low')
+broadcast('low',low,'low',206)
 broadcast('high',high,'low')
 p.status=0
 emit('status change',0,1)

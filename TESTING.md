@@ -2,6 +2,12 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Audio recovery](#audio-recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.8.0 · Interactive HUD · January 1, 2027
+
+**Offline checks.** A simulated screen with the installed Windower text library and a separate text stub both passed. Tests covered profile selections, local weather, volume clicks and wheel steps, limits, Shush and restore, drag thresholds, blocked events, focus changes, zoning and hidden panels. Two groups of 12 simulated clients replayed profile changes. The second group used mouse input in the focused window and checked that opening the picker and changing sound sent no IPC messages.
+
+**In-game check.** Imoq tested the interactive HUD in FFXI with a mouse and reported that all controls worked, including profile selection, weather, volume and Shush. This confirms the controls on one setup. If a click lands on the wrong control, please include your UI resolution, the label you clicked and what changed.
+
 ## 0.7.2 · HUD spacing and active profile · January 1, 2027
 
 The HUD gives each row its own spacing and uses a two-pixel outer frame with one-pixel dividers in Windower UI coordinates. Foreground and Background now appear in muted text. A mint bar marks the applied profile and disappears during a switch. Drag any row to move the whole panel. The HUD still starts off.

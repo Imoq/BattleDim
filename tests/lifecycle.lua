@@ -787,11 +787,11 @@ do
 
     levels[10],levels[9]=61,87
     load();run(8000)
-    check(_addon.version=='0.7.2','unexpected Lua version')
+    check(_addon.version=='0.8.0','unexpected Lua version')
     local function plainNotice()
         return (msg[#msg]:gsub('[\030\031].',''))
     end
-    check(plainNotice()=='[BattleDim 0.7.2] Ready! Foreground: High | Background: Low','startup notice')
+    check(plainNotice()=='[BattleDim 0.8.0] Ready! Foreground: High | Background: Low','startup notice')
     local startWrites,startProbes,ipc=written,probes,#sent
     for _,alias in ipairs({'shush','mute','unmute','unshush'}) do
         cmd(alias,'reset');last('without arguments')
@@ -948,11 +948,8 @@ do
         end
         return {new=function(_,settings)
             local row={text=paint,pos=pos,extents=extents,bg_visible=bgShown,hide=function(t) shown(t,false) end,
-                show=function(t) shown(t,true) end,destroy=destroy,
-                register_event=function(t,key,fn)
-                    assert(key=='drag')
-                    box.rows[box.ids[t]].drag=function(x,y) t:pos(x,y);fn(t,x,y) end
-                end}
+                show=function(t) shown(t,true) end,destroy=destroy}
+            assert(settings.flags.draggable==false)
             create(row);pos(row,settings.pos.x,settings.pos.y)
             return row
         end}
@@ -970,7 +967,6 @@ do
     local function drag(n,x,y)
         local row=box.rows[n]
         local tx,ty=x+8,y+2+20*(n-1)
-        if not realTexts then return row.drag(tx,ty) end
         check(ev.mouse(1,row.x+3,row.y+3,0,false),'grab')
         check(ev.mouse(0,tx+3,ty+3,0,false),'move')
         check(ev.mouse(2,tx+3,ty+3,0,false),'drop')
@@ -983,11 +979,12 @@ do
     cmd('hud','on','off');check(not package.loaded.texts,'invalid command enabled HUD')
     box.pending=true
     cmd('HUD');panel('Foreground','Front High Back Low','Music 87% SFX 56%','Weather On')
+    check(not ev.mouse(1,60,195,0,false),'click before measurement')
     run(1000);check(ops==0 and box.rows[1].bg,'painted before measurement')
     box.pending=false;run(500);fit()
     check(piece('active').visible and piece('active').x==box.x+2,'front fill')
     check(box.x==16 and box.y==160,'initial placement')
-    for n=1,4 do drag(n,190+n,110+n);check(box.x==190+n and box.y==110+n,'move');fit() end
+    for n=1,4 do drag(n,190+10*n,110+n);check(box.x==190+10*n and box.y==110+n,'move');fit() end
     drag(3,900,-10);check(box.x==563 and box.y==0,'clamp');fit()
     drag(4,-50,900);check(box.x==0 and box.y==516,'opposite clamp');fit()
     cmd('hud','reset');check(box.x==16 and box.y==160,'reset');fit()
@@ -1009,6 +1006,7 @@ do
     lose();run(250);panel('Switching','Weather --')
     check(not piece('active').visible and not piece('accent').visible,'highlight during transition')
     run(2500);panel('Background','Weather Off');check(not box.text:find('TEMP'))
+    check(not ev.mouse(1,50,232,0,false) and not ev.mouse(10,50,212,1,false),'inactive mouse')
     fit();check(piece('active').visible and piece('active').x==box.x+119,'back fill')
     ev['ipc message']('BattleDim:1:bg:effects');run(2500);panel('Back Effects')
     ev['ipc message']('BattleDim:1:medium');run(750);panel('Front Medium')
@@ -1017,11 +1015,76 @@ do
     i.menu_open=false;run(1000);panel('Foreground','Weather Off')
     cmd('weather','on');run(500);panel('Weather On TEMP')
     check(#sent==ipc,'local display or controls broadcast')
+    check(ev.mouse(1,60,232,0,false),'press before zone')
     ev['outgoing chunk'](0x00D);check(not box.shown,'visible while zoning');hidden()
+    check(not ev.mouse(2,60,232,0,false),'zone captured release')
     ev['incoming chunk'](0x00A);run(4000);panel('Weather Off');fit()
     cmd('hud');before=probes;run(4000)
     check(not box.shown and probes==before,'hidden HUD work');hidden()
+    check(not ev.mouse(1,60,195,0,false) and not ev.mouse(10,60,212,1,false),'hidden capture')
     cmd('hud','on');panel('Front Medium');check(box.creates==4)
+    do
+        local function mouse(k,x,y,delta,blocked)
+            return ev.mouse(k,box.x+x,box.y+y,delta or 0,blocked or false)
+        end
+        local function click(x,y)
+            check(mouse(1,x,y) and mouse(2,x,y),'left click')
+        end
+        local function outside() check(not mouse(0,-8,-8),'captured outside movement') end
+        local startWrites,startDraws=written,box.draws
+        check(not mouse(1,30,32,0,true) and not mouse(2,30,32),'blocked press')
+        check(not mouse(4,30,32) and not mouse(10,30,32,1),'non-action')
+        check(mouse(1,30,32) and not mouse(2,30,32,0,true),'blocked release')
+        check(mouse(1,30,32) and not mouse(0,90,65,0,true) and mouse(2,30,32),'blocked move')
+        check(mouse(1,117,32) and mouse(2,119,32),'cross-cell release')
+        check(not mouse(0,30,52) and not mouse(0,32,52),'hover')
+        panel('- 64% +','SFX 19%')
+        check(box.draws==startDraws+1 and written==startWrites,'hover churn')
+        outside()
+        click(50,32);panel('Pick Front','High Medium Low');fit()
+        check(not piece('active').visible and piece('divider').y==box.y+43,'picker frame')
+        check(mouse(3,50,32) and mouse(2,-10,32),'double click leaked release')
+        panel('Pick Front')
+        check(not mouse(1,-10,32),'captured outside click');panel('Front Medium')
+        click(195,32);panel('Pick Back','High Medium Effects Low')
+        check(mouse(1,145,32),'start drag in list')
+        check(ev.mouse(0,171,195,0,false) and ev.mouse(0,161,192,0,false)
+            and ev.mouse(2,161,192,0,false),'round trip drag')
+        panel('Front Medium');fit()
+        check(#sent==ipc and written==startWrites,'unintended click')
+        click(30,32);click(40,32);run(750);expect(fg);panel('Front High');fit()
+        check(#sent==ipc+1 and sent[#sent]=='BattleDim:1:high','front broadcast')
+        click(175,32);click(150,32);panel('Back Effects')
+        check(#sent==ipc+2 and sent[#sent]=='BattleDim:1:bg:effects','back broadcast')
+        click(30,32);click(118,32);run(750);panel('Front Medium Back Effects')
+        click(30,32);click(199,32);run(750);panel('Front Low Back Low');expect(low)
+        click(30,32);click(118,32);run(750);panel('Front Medium Back Low','Weather Off')
+        check(#sent==ipc+5,'picker IPC count')
+        check(mouse(1,32,72) and mouse(2,33,73),'small jitter')
+        run(500);panel('Weather On TEMP')
+        click(32,72);run(500);panel('Weather Off');check(not box.text:find('TEMP'))
+        check(mouse(1,30,52),'press before focus loss')
+        lose();run(250);gain();check(not mouse(2,30,52) and not mouse(1,30,52),'activation click')
+        run(1000);panel('Foreground')
+        i.menu_open=true;menu='effects'
+        click(32,72);click(30,52);click(30,32);click(40,32)
+        i.menu_open=false;run(500);panel('Weather Off','Front Medium')
+        check(written==startWrites and #sent==ipc+5,'settings menu')
+        local notices=#msg
+        click(30,52);mix(59,19);click(88,52);mix(64,19)
+        click(207,52);mix(64,24);click(145,52);mix(64,19)
+        check(mouse(10,30,52,120) and mouse(10,160,52,-1),'wheel')
+        mix(69,14)
+        for _=1,8 do mouse(10,30,52,1);mouse(10,200,52,-120) end
+        mix(100,0);check(#msg==notices,'volume step chat spam')
+        outside();panel('Music 100% SFX 0%','Shush')
+        click(200,72);mix(0,0);panel('Shushed')
+        click(90,52);mouse(10,200,52,1);mix(0,0)
+        mouse(0,200,72);panel('Unmute');click(200,72);mix(100,0)
+        cmd('audio','reset');mix(64,19)
+        check(#sent==ipc+5,'local HUD actions broadcast')
+        print('PASS 080 HUD click, wheel, picker, IPC, sound, weather, clamping, drag and cancellation')
+    end
     box.fault=true;cmd('low');run(1500);check(not box.shown,'draw failure');hidden()
     expect(low);box.fault=nil;cmd('high');run(1500);expect(fg)
     cmd('hud','on');panel('Front High')

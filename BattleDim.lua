@@ -2,7 +2,7 @@
 -- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.7.2'
+_addon.version='0.8.0'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
@@ -404,6 +404,7 @@ local function set_audio(c,name,request,pair)
     end
     st.before=nil -- only the verified level is ours during this session
     local message=('AUDIO %s %d%% -> %d%% verified (original %d%%, local)'):format(name,current,target,base)
+    -- Shush and HUD steps provide their own feedback. Still log every change.
     if pair then record(c,message)
     else report(c,message,(name=='music' and 'Music: ' or 'Effects: ')..target..'%') end
     return true
@@ -504,8 +505,8 @@ local function audio_command(cmd,...)
     set_audio(c,which,level or arg)
 end
 
--- Four text rows move together. No saved opt-in, IPC, per-frame
--- callback or extra timer. Keep the renderer outside the restoration path.
+-- One optional panel per client. Drawing never issues commands. Only a
+-- deliberate selection in the focused panel can change a setting.
 local hud={enabled=false}
 do
     local rows,last,sample,music,effects={}
@@ -513,6 +514,13 @@ do
     local homeX,homeY=16,160
     local pad,edge,inset=2,2,8
     local px,py,pitch=homeX,homeY,20
+    local width,hover,picker,press,dirty,bound
+    local ignoreUntil=0
+    local choices={
+        front={{'high',9},{'medium',9},{'low',9}},
+        back={{'high',6},{'medium',7},{'effects',8},{'low',6}}
+    }
+    local steps={['music-']=-5,['music+']=5,['effects-']=-5,['effects+']=5}
     local white='\\cs(233,236,243)'
     local aqua='\\cs(125,237,210)'
     local inactive='\\cs(194,202,217)'
@@ -526,28 +534,54 @@ do
     local function level(n)
         return n and (n..'%') or '--'
     end
-    local function line(left,a,right,b,ac,bc)
-        return left..value((' '):rep(12-#left-#a)..a,ac)..'   '..
-            right..value((' '):rep(12-#right-#b)..b,bc)
+    local function center(s,n)
+        local left=math.floor((n-#s)/2)
+        return (' '):rep(left)..s..(' '):rep(n-left-#s)
+    end
+    local function cell(label,s,color)
+        return label..value(('%'..(12-#label)..'s'):format(s),color)
+    end
+    local function profileRow(c,front,back)
+        if picker then
+            local selected=picker=='front' and c.quality or c.background
+            local list={}
+            for n,option in ipairs(choices[picker]) do
+                local key=option[1]
+                local label=key=='effects' and 'Effects' or profile_names[key]
+                list[n]=value(center(label,option[2]),hover==key and amber or selected==key and aqua or white)
+            end
+            return table.concat(list)
+        end
+        local bg=c.background=='effects' and 'Effects' or profile_names[c.background]
+        return cell('Front',profile_names[c.quality],hover=='front' and amber or front and aqua or inactive)
+            ..'   '..cell('Back',bg,hover=='back' and amber or back and aqua or inactive)
+    end
+    local function volume(label,key,n,locked)
+        if not locked and n and (hover==key..'-' or hover==key..'+') then
+            return value('-',hover==key..'-' and amber or inactive)..value(center(level(n),10))
+                ..value('+',hover==key..'+' and amber or inactive)
+        end
+        return cell(label,level(n))
     end
     local function content(c,state)
         local front,back=state=='FOREGROUND',state=='BACKGROUND'
         local applied=front or back
-        local bg=c.background=='effects' and 'Effects' or profile_names[c.background]
+        local title=picker and (picker=='front' and 'Pick Front' or 'Pick Back') or names[state]
         local weather=applied and (c.current[7]==1 and 'On' or 'Off') or '--'
         local temp=front and c.weather~=nil and value(' TEMP',amber) or '     '
-        local sound=''
+        local sound=front and 'Shush' or ''
         if c.shush then
             if c.shush.retry then sound='Retry'
-            elseif music==0 and effects==0 then sound='Shushed'
+            elseif music==0 and effects==0 then sound=hover=='shush' and 'Unmute' or 'Shushed'
             elseif music and effects then sound='Edited'
             else sound='Shush?' end
         end
         return {
-            value('BattleDim')..value(('%18s'):format(names[state]),applied and muted or amber),
-            line('Front',profile_names[c.quality],'Back',bg,front and aqua or inactive,back and aqua or inactive),
-            line('Music',level(music),'SFX',level(effects)),
-            'Weather'..value(('%5s'):format(weather))..temp..value(('%10s'):format(sound),amber)
+            value('BattleDim')..value(('%18s'):format(title),picker and aqua or applied and muted or amber),
+            profileRow(c,front,back),
+            volume('Music','music',music,c.shush)..'   '..volume('SFX','effects',effects,c.shush),
+            cell('Weather',weather,hover=='weather' and amber or white)..temp
+                ..value(('%10s'):format(sound),hover=='shush' and aqua or c.shush and amber or muted)
         }
     end
     -- Like RahvinGS's Lattice display, fit the background to the measured
@@ -587,7 +621,7 @@ do
         local ix,iy,iw,ih=x+edge,y+edge,w-2*edge,h-2*edge
         local a,b,c=iy+pitch,iy+2*pitch,iy+3*pitch
         local mid=x+math.floor(w/2)
-        local front,back=prevState=='FOREGROUND',prevState=='BACKGROUND'
+        local front,back=not picker and prevState=='FOREGROUND',not picker and prevState=='BACKGROUND'
         local selected=back and mid+1 or ix
         -- Draw fills first, then the hairlines. The last row is unbroken
         -- to leave room for a weather override and Shush at the same time.
@@ -596,7 +630,8 @@ do
         rect('active',selected,a+1,(back and ix+iw or mid)-selected,pitch-1,165,15,55,55,front or back)
         rect('accent',selected,a+1,2,pitch-1,241,105,219,192,front or back)
         rect('audio',ix,b+1,iw,pitch-1,42,35,43,59)
-        rect('divider',mid,a+1,1,c-a-1,74,114,127,143)
+        local split=picker and b or a
+        rect('divider',mid,split+1,1,c-split-1,74,114,127,143)
         rect('section',ix,a,iw,1,98,102,113,136)
         rect('row2',ix,b,iw,1,50,110,116,136)
         rect('row3',ix,c,iw,1,50,110,116,136)
@@ -615,12 +650,13 @@ do
     end
     local function place(x,y)
         local ui=windower.get_windower_settings()
-        local width,height=rows[1]:extents()
+        local measured,height=rows[1]:extents()
         -- Allow for the previous, empty measurement at 1 FPS. Reserve
         -- space immediately, then fit on the existing focus timer.
-        awaitSize=not width or not height or width<=2*pad+27*3 or height<=2*pad+7
+        awaitSize=not measured or not height or measured<=2*pad+27*3 or height<=2*pad+7
         if not awaitSize then pitch=math.floor(height) end
-        local w=awaitSize and 236 or math.floor(width)+2*inset
+        local w=awaitSize and 236 or math.floor(measured)+2*inset
+        width=w
         local h=4*pitch+2*edge
         px=math.max(0,math.min(x,ui.ui_x_res-w))
         py=math.max(0,math.min(y,ui.ui_y_res-h))
@@ -642,19 +678,26 @@ do
     local function newRow(n)
         local t=require('texts').new('',{
             pos={x=px+inset,y=py+edge+(n-1)*pitch},padding=pad,
-            flags={bold=true,draggable=true},
+            flags={bold=true,draggable=false},
             bg={alpha=214,red=5,green=8,blue=13},
             text={font='Consolas',size=10,red=159,green=168,blue=183,
                 stroke={width=1,alpha=165,red=0,green=0,blue=0}}
         })
         rows[n]=t
-        -- Dragging any row translates the entire frame, even at a UI edge.
-        t:register_event('drag',function(_,x,y)
-            if last then pcall(place,x-inset,y-edge-(n-1)*pitch) end
-        end)
         return t
     end
+    local function cancel()
+        if hover or picker then dirty=true end
+        hover,picker,press=nil,nil,nil
+    end
+    function hud.focus()
+        if not hud.enabled then return end
+        cancel()
+        -- The click that brings a background window forward is not input.
+        if native then ignoreUntil=native.ms()+150 end
+    end
     local function hide()
+        cancel()
         hideFrame()
         for _,t in ipairs(rows) do pcall(t.hide,t) end
         last,sample,music,effects=nil,nil,nil,nil
@@ -664,6 +707,7 @@ do
         local front=windower.has_focus()
         local wanted=type(front)=='boolean' and (front and 'FOREGROUND' or 'BACKGROUND')
         local state=(wanted==c.active and wanted) or (c.held and 'WAITING' or 'SWITCHING')
+        if state~='FOREGROUND' then cancel() end
         -- Reuse the regular verified settings check for manual sound edits.
         -- Never open audio journals or change settings to populate the panel.
         if refresh or not last or sample~=c.verify then
@@ -671,7 +715,7 @@ do
             if not usable(i) or i.zone~=c.zone then return hide() end
             music,effects=mix_level(channels.music),mix_level(channels.effects)
             sample=c.verify
-        elseif state==prevState and c.quality==prevFront and c.background==prevBack
+        elseif not dirty and state==prevState and c.quality==prevFront and c.background==prevBack
             and c.weather==prevWeather then
             if awaitSize then place(px,py) end
             return
@@ -687,7 +731,11 @@ do
             if not last then t:show() end
         end
         if changed or awaitSize then place(px,py) end
-        last=text
+        last,dirty=text,false
+        if not bound then
+            windower.register_event('mouse',hud.mouse)
+            bound=true
+        end
     end
     function hud.update(refresh)
         if not hud.enabled then return end
@@ -697,6 +745,106 @@ do
         hide()
         record(session,'HUD disabled: '..tostring(why))
         say('HUD unavailable. Check the BattleDim log. Profiles are unaffected.')
+    end
+    -- Use the same 27 measured columns for drawing and hit testing. The
+    -- profile list replaces one row, so it never extends beyond the frame.
+    local function hit(x,y)
+        if x<px or x>=px+width or y<py or y>=py+4*pitch+2*edge then return end
+        local row=1+math.floor((y-py-edge)/pitch)
+        local col=(x-px-inset-pad)*27/(width-2*(inset+pad))
+        if row==2 then
+            if not picker then return col<13.5 and 'front' or 'back' end
+            for _,option in ipairs(choices[picker]) do
+                col=col-option[2]
+                if col<0 then return option[1] end
+            end
+        elseif row==3 then
+            if col<13.5 then return col<6 and 'music-' or 'music+' end
+            return col<21 and 'effects-' or 'effects+'
+        elseif row==4 then
+            return col<17 and 'weather' or 'shush'
+        end
+        return 'header'
+    end
+    local function highlight(target)
+        if hover==target then return end
+        hover,dirty=target,true
+        hud.update()
+    end
+    local function activate(target,delta)
+        local side=picker
+        picker,hover,dirty=nil,nil,true
+        if target=='front' or target=='back' then
+            picker=target
+        elseif steps[target] then
+            hover=target
+            hud.apply(target:sub(1,-2),delta or steps[target])
+        elseif target=='weather' or target=='shush' then
+            hud.apply(target)
+        elseif side and target~='header' then
+            hud.apply(side,target)
+        end
+        hud.update()
+    end
+    local function pointer(kind,x,y,delta,blocked)
+        if blocked then
+            local kept=kind==0 and press
+            cancel()
+            if kept then press={ignore=true} end
+            return
+        end
+        if leaving or prevState~='FOREGROUND' or not session or session.active~='FOREGROUND'
+            or windower.has_focus()~=true or native.ms()<ignoreUntil then
+            cancel()
+            return
+        end
+        local target=hit(x,y)
+        if kind==0 or kind==2 then
+            local held=press
+            if not held then
+                if kind==0 then highlight(target) end
+                return
+            end
+            if kind==2 then press=nil end
+            if held.ignore then return kind==2 end
+            local dx,dy=x-held.x,y-held.y
+            if held.drag or math.abs(dx)>4 or math.abs(dy)>4 then
+                held.drag=true
+                if picker or hover then
+                    picker,hover,dirty=nil,nil,true
+                    hud.update()
+                end
+                if last then place(held.px+dx,held.py+dy) end
+            elseif kind==2 and held.target==target and held.side==picker then
+                activate(target)
+            end
+            return true
+        elseif kind==1 or kind==3 then
+            press=nil
+            if not target then
+                cancel()
+                if dirty then hud.update() end
+                return
+            end
+            -- A double click on Front or Back must not also select a profile.
+            if kind==3 and not steps[target] then press={ignore=true};return true end
+            press={x=x,y=y,px=px,py=py,target=target,side=picker}
+            return true
+        elseif kind==10 and steps[target] and not press and delta and delta~=0 then
+            activate(target,delta>0 and 5 or -5)
+            return true
+        end
+    end
+    function hud.mouse(kind,x,y,delta,blocked)
+        if not hud.enabled or not last or awaitSize or not x or not y then return end
+        if kind~=0 and kind~=1 and kind~=2 and kind~=3 and kind~=10 then return end
+        if not press and not hover and not picker and not hit(x,y) then return end
+        local ok,consumed=pcall(pointer,kind,x,y,delta,blocked)
+        if ok then return consumed end
+        hud.enabled=false
+        hide()
+        record(session,'HUD mouse disabled: '..tostring(consumed))
+        say('HUD input unavailable. You can still use //bdim commands.')
     end
     function hud.hide()
         if rows[1] then pcall(hide) end
@@ -718,15 +866,16 @@ do
             return say('Use //bdim hud [on|off|reset]')
         end
         if arg=='reset' then
+            cancel()
             px,py=homeX,homeY
-            if last then place(px,py) end
+            if last then hud.update();place(px,py) end
             return say('HUD position reset.')
         end
         hud.enabled=arg=='on' or (arg==nil and not hud.enabled)
         if not hud.enabled then hud.hide();return say('HUD off.') end
         hud.update(true)
         if hud.enabled then
-            say(last and 'HUD on. Drag to move. //bdim hud to hide.' or 'HUD on. Waiting for BattleDim.')
+            say(last and 'HUD on. Click to change. Drag to move. //bdim hud to hide.' or 'HUD on. Waiting for BattleDim.')
         end
     end
 end
@@ -1239,7 +1388,7 @@ local function weather(...)
     local reason=c.weather~=nil and 'temporary in this window' or 'profile'
     say('Weather '..label..' ('..reason..(c.active=='FOREGROUND' and ').' or ', waiting for focus).'))
 end
-listen('addon command',function(cmd,...)
+local function command(cmd,...)
     cmd=(cmd or 'status'):lower()
     -- Old startup scripts may still send this, even during login or recovery.
     if cmd=='auto' then return end
@@ -1285,18 +1434,38 @@ listen('addon command',function(cmd,...)
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
     else say('//bdim high | medium | low | bg | hud | weather | music | effects | shush | unmute | audio | stop | status | restore | test | focus | menus') end
-end)
+end
+listen('addon command',command)
+-- Mouse and keyboard share all validation, IPC and restoration logic.
+function hud.apply(key,arg)
+    local c=session
+    if not c or c.mode~='auto' or c.active~='FOREGROUND' or not eligible(c,same(c),true) then return end
+    if key=='front' then command(arg)
+    elseif key=='back' then command('bg',arg)
+    elseif key=='weather' or key=='shush' then command(key)
+    elseif channels[key] and not c.shush and audio_ready(c) then
+        local input=audio_input(c,key)
+        if not input then return end
+        local target=math.max(0,math.min(100,input.current+arg))
+        if target~=input.current then
+            set_audio(c,key,target,input)
+            hud.update(true)
+        end
+    end
+end
 listen('load',function()
     local i=windower.ffxi.get_info()
     if i and i.logged_in then queue_login() end
 end)
 listen('gain focus',function()
+    hud.focus()
     if not session then return end
     session.stable=nil
     if session.mode~='auto' then clear_cycle('focus')
     elseif windower.has_focus()==true then poll(session) end
 end)
 listen('lose focus',function()
+    hud.focus()
     if session then session.stable=nil;clear_weather(session) end
 end)
 -- Observe transitions only. Never modify, send or cancel packets.
