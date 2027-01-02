@@ -139,8 +139,12 @@ function m.restore(v,expected)
     return mask,'ready'
 end
 package.loaded._battledim060=m
-local sent={}
-windower={addon_path='./',send_ipc_message=function(w) sent[#sent+1]=w end,has_focus=function()return front end,
+local sent,discovery={},{}
+local function send(w)
+    local out=w:match('^BattleDim:2:') and discovery or sent
+    out[#out+1]=w
+end
+windower={addon_path='./',send_ipc_message=send,has_focus=function()return front end,
     ffxi={get_info=function()return i end,get_player=function()return p end},
     add_to_chat=function(route,s)
         if route~=1 or s:sub(1,2)~=string.char(31,6) or not s:find('] '..string.char(31,36),1,true)
@@ -595,6 +599,85 @@ for _,v in ipairs({'auto','off'}) do
 end
 print('PASS 043 stale startup preferences ignored and unchanged')
 
+-- Startup preferences are installation-wide. Only an explicit save or
+-- reset can write the file. A reply is data for one pending load, not a
+-- live profile command. The two sides can also change during that load.
+do
+    local cfg='data/defaults.txt'
+    local function contents()
+        local f=io.open(cfg,'r')
+        if not f then return nil end
+        local s=f:read('*a');f:close();return s
+    end
+    local function begin()
+        local n=#discovery
+        queue={};load();run(4000)
+        check(#discovery==n+1,'wrong number of startup requests')
+        return assert(discovery[#discovery]:match('^BattleDim:2:ask:(%d+%-%d+%-%d+)$'))
+    end
+    local function ipc(s) ev['ipc message']('BattleDim:2:'..s) end
+    local function reply(id,pair) ipc('state:'..id..':'..pair) end
+    local function pair(f,b)
+        run(3000);cmd('status');last('Foreground: '..f..' | Background: '..b)
+    end
+    local function finish() ev.unload();done(42);expect(original) end
+    mask,front=42,true
+    begin();cmd('defaults','save');last('Wait for an active')
+    pair('High','Low')
+    cmd('defaults');last('Startup: Foreground: High | Background: Low')
+    cmd('defaults','save','bad');cmd('defaults','invalid')
+    check(not contents(),'unexpected defaults file')
+    cmd('medium');cmd('bg','effects');pair('Medium','Effects only')
+    local n,d,j=#sent,#discovery,read()
+    cmd('defaults','save');last('Startup saved')
+    check(contents()=='profiles 1 medium effects\n' and read()==j and #sent==n and #discovery==d)
+    ipc('ask:bad');ipc('ask:1-2-3:low');ipc('state:1-2-3:low:low')
+    check(#discovery==d,'malformed startup message or unsolicited state')
+    ipc('ask:1-2-3')
+    check(discovery[d+1]=='BattleDim:2:state:1-2-3:medium:effects')
+    cmd('stop');ipc('ask:1-2-3');cmd('defaults','save');last('Wait for an active')
+    check(#discovery==d+1 and #sent==n,'stopped client replied')
+    finish()
+    local old=begin()
+    reply(old,'effects:high');reply(old,'low:bogus');reply(old,'low:low:low')
+    reply('9-8-7','low:low');pair('Medium','Effects only');expect(med)
+    reply(old,'low:low');pair('Medium','Effects only');finish()
+    local id=begin()
+    reply(id,'high:high');reply(id,'low:low');pair('Low','Low');expect(bg)
+    check(contents()=='profiles 1 medium effects\n','emergency became a default');finish()
+    id=begin()
+    reply(id,'low:low');reply(id,'high:medium');reply(id,'high:medium')
+    pair('High','Medium');expect(fg);finish()
+    id=begin()
+    ev['ipc message']('BattleDim:1:bg:effects')
+    reply(id,'low:low');pair('Low','Effects only');finish()
+    id=begin()
+    cmd('medium');reply(id,'high:high');pair('Medium','High');finish()
+    id=begin()
+    cmd('low');reply(id,'high:high');pair('Low','Low');finish()
+    id=begin();reply(id,'low:low');i.zoning=true;run(1000)
+    i.zoning=false;run(1000);check(discovery[#discovery]~='BattleDim:2:ask:'..id)
+    reply(id,'low:low');pair('Medium','Effects only');finish()
+    windower.send_ipc_message=function() error('offline') end
+    load();run(4000);pair('Medium','Effects only');finish()
+    windower.send_ipc_message=send
+    local f=assert(io.open(cfg,'w'));f:write('profiles 1 high high\nextra\n');f:close()
+    begin();pair('High','Low');cmd('defaults');last('Fallback')
+    local before,open=contents(),io.open
+    io.open=function(path,mode)
+        if path=='./'..cfg and mode=='w' then return nil,'read only',13 end
+        return open(path,mode)
+    end
+    cmd('defaults','save');last('Cannot save');io.open=open
+    check(contents()==before,'invalid defaults overwritten')
+    cmd('low');pair('Low','Low')
+    cmd('defaults','reset');last('Startup reset')
+    check(contents()=='profiles 1 high low\n')
+    pair('Low','Low');finish()
+    begin();pair('High','Low');finish()
+    print('PASS 091 explicit defaults, active peers, late replies, concurrent commands, zone interruption, malformed data and file or IPC errors')
+end
+
 -- Weather is the seventh visual. Both original values must survive an
 -- interruption, including when upgrading the six-value journal from 0.4.3.
 do
@@ -787,11 +870,11 @@ do
 
     levels[10],levels[9]=61,87
     load();run(8000)
-    check(_addon.version=='0.9.0','unexpected Lua version')
+    check(_addon.version=='0.9.1','unexpected Lua version')
     local function plainNotice()
         return (msg[#msg]:gsub('[\030\031].',''))
     end
-    check(plainNotice()=='[BattleDim 0.9.0] Ready! Foreground: High | Background: Low','startup notice')
+    check(plainNotice()=='[BattleDim 0.9.1] Ready! Foreground: High | Background: Low','startup notice')
     local startWrites,startProbes,ipc=written,probes,#sent
     for _,alias in ipairs({'shush','mute','unmute','unshush'}) do
         cmd(alias,'reset');last('without arguments')

@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- BattleDim by Imoq and Teo (ChatGPT). Only the HUD layout is a saved preference.
+-- BattleDim by Imoq and Teo (ChatGPT).
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.9.0'
+_addon.version='0.9.1'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
@@ -1300,6 +1300,88 @@ local function schedule(c)
         if session==c and not pcall(schedule,c) then stop('scheduler error') end
     end, c.active=='BACKGROUND' and 0.5 or 0.25)
 end
+-- Keep ordinary profile changes compatible with earlier clients. Startup
+-- requests and replies have a separate namespace and never select a profile
+-- on a running client. Only the two profile names are shared or saved.
+local wire={high='BattleDim:1:high',medium='BattleDim:1:medium',low='BattleDim:1:low'}
+local bgwire={high='BattleDim:1:bg:high',medium='BattleDim:1:bg:medium',
+    low='BattleDim:1:bg:low',effects='BattleDim:1:bg:effects'}
+local startup={}
+do
+    local file={note=root..'defaults.txt'}
+    local function saved()
+        local ok,s=pcall(read_note,file,true)
+        if ok and s=='clean' then return 'high','low','factory' end
+        if ok and s then
+            local front,back=s:match('^profiles 1 (%l+) (%l+)$')
+            if wire[front] and bgwire[back] then return front,back,'saved' end
+        end
+        return 'high','low','fallback'
+    end
+    function startup.command(action,...)
+        if type(action)=='string' then action=action:lower() end
+        if select('#',...)~=0 or (action and action~='save' and action~='reset') then
+            return say('Use //bdim defaults | defaults save | defaults reset')
+        end
+        local front,back='high','low'
+        if not action then
+            local source
+            front,back,source=saved()
+            local prefix=source=='fallback' and 'Cannot read defaults. Fallback: ' or 'Startup: '
+            return say(prefix..profile_notice({quality=front,background=back}))
+        elseif action=='save' then
+            if not session or session.mode~='auto' or not usable(same(session)) then
+                return say('Wait for an active BattleDim session before saving profiles.')
+            end
+            front,back=session.quality,session.background
+        end
+        local ok,written=pcall(mark,file,'profiles 1 '..front..' '..back)
+        if not ok or not written then return say('Cannot save startup profiles. Check the data folder.') end
+        say((action=='save' and 'Startup saved. ' or 'Startup reset. ')..
+            profile_notice({quality=front,background=back})..'. Current session unchanged.')
+    end
+
+    -- Use the existing one-second login stability check as the reply window.
+    -- A new request invalidates replies from an interrupted login or zone.
+    local sequence=0
+    function startup.ask(token)
+        sequence=sequence+1
+        token.id=('%d-%d-%d'):format(os.time(),math.floor(os.clock()*1000),sequence)
+        token.votes={}
+        pcall(windower.send_ipc_message,'BattleDim:2:ask:'..token.id)
+    end
+    function startup.receive(message)
+        if type(message)~='string' or #message>96 or message:sub(1,12)~='BattleDim:2:' then return end
+        local c=session
+        if c and c.mode=='auto' then
+            local id=message:match('^BattleDim:2:ask:(%d+%-%d+%-%d+)$')
+            if id and usable(same(c)) then
+                pcall(windower.send_ipc_message,'BattleDim:2:state:'..id..':'..c.quality..':'..c.background)
+            end
+        elseif boot and boot.id then
+            local id,front,back=message:match('^BattleDim:2:state:(%d+%-%d+%-%d+):(%l+):(%l+)$')
+            if id~=boot.id or not wire[front] or not bgwire[back] then return end
+            local pair=front..':'..back
+            boot.votes[pair]=(boot.votes[pair] or 0)+1
+        end
+    end
+    function startup.resolve(token)
+        -- Prefer the most common complete pair. Break ties consistently,
+        -- starting with the emergency setting. Never mix unrelated replies.
+        local front,back,source
+        local best=0
+        for _,f in ipairs({'low','medium','high'}) do
+            for _,b in ipairs({'low','effects','medium','high'}) do
+                local votes=token.votes[f..':'..b] or 0
+                if votes>best then front,back,best,source=f,b,votes,'peer' end
+            end
+        end
+        if not front then front,back,source=saved() end
+        -- Explicit commands during startup win on the side(s) they changed.
+        if token.quality or token.background then source=source..'+command' end
+        return token.quality or front,token.background or back,source
+    end
+end
 local function start(mode,loginKey,quality,background)
     local c=inspect(mode,loginKey)
     if not c then return end
@@ -1335,8 +1417,9 @@ local function queue_login(name)
         if ok and c and usable(i) and (not name or name=='' or name==c.name) then
             if key==c.key and zone==i.zone then
                 boot=nil
-                record(c,'STARTUP '.._addon.version..' - stable login')
-                local good=pcall(start,'auto',key,token.quality,token.background)
+                local front,back,source=startup.resolve(token)
+                record(c,'STARTUP '.._addon.version..' - stable login profiles='..source)
+                local good=pcall(start,'auto',key,front,back)
                 if not good then
                     if session then stop('startup error') end
                     report(c,'BLOCKED - startup error. Check //bdim status.')
@@ -1344,8 +1427,10 @@ local function queue_login(name)
                 return
             end
             key,zone=c.key,i.zone
+            startup.ask(token)
         else
             key,zone=nil,nil
+            token.id,token.votes=nil,nil
         end
         if attempts>=120 or not pcall(coroutine.schedule,check,1) then
             boot=nil
@@ -1372,11 +1457,7 @@ local function listen(key,fn)
         end
     end)
 end
--- IPC carries only a profile choice. Never forward a received message,
--- execute commands from a peer, or restart an explicitly stopped client.
-local wire={high='BattleDim:1:high',medium='BattleDim:1:medium',low='BattleDim:1:low'}
-local bgwire={high='BattleDim:1:bg:high',medium='BattleDim:1:bg:medium',
-    low='BattleDim:1:bg:low',effects='BattleDim:1:bg:effects'}
+-- Never forward a received choice or restart an explicitly stopped client.
 local profiles,backgrounds={},{}
 for level,message in pairs(wire) do profiles[message]=level end
 for level,message in pairs(bgwire) do backgrounds[message]=level end
@@ -1419,7 +1500,8 @@ local function choose(level,back,remote)
 end
 listen('ipc message',function(message)
     if profiles[message] then choose(profiles[message],false,true)
-    elseif backgrounds[message] then choose(backgrounds[message],true,true) end
+    elseif backgrounds[message] then choose(backgrounds[message],true,true)
+    else startup.receive(message) end
 end)
 -- Local visibility shortcut. Never broadcast it or write outside the
 -- normal switch path (including the journal, menu and focus checks).
@@ -1450,6 +1532,7 @@ local function command(cmd,...)
     cmd=(cmd or 'status'):lower()
     -- Old startup scripts may still send this, even during login or recovery.
     if cmd=='auto' then return end
+    if cmd=='defaults' then startup.command(...);return end
     if cmd=='hud' then
         if not pcall(hud.command,...) then say('HUD command failed. Try //bdim hud off.') end
         return
@@ -1491,7 +1574,7 @@ local function command(cmd,...)
         if session then stop('manual') else hud.close();inspect() end
     elseif cmd=='restore' then manual()
     elseif cmd=='status' then inspect()
-    else say('//bdim high | medium | low | bg | hud | weather | music | effects | shush | unmute | audio | stop | status | restore | test | focus | menus') end
+    else say('//bdim high | medium | low | bg | defaults | hud | weather | music | effects | shush | unmute | audio | stop | status | restore | test | focus | menus') end
 end
 listen('addon command',command)
 -- Mouse and keyboard share all validation, IPC and restoration logic.

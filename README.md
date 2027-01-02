@@ -6,9 +6,9 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.9.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.9.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.9.0.zip.sha256) · [Interactive HUD](#optional-hud) · [12-client field test](TESTING.md#apollyon-sw3)
+**[Download BattleDim 0.9.1 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.9.1.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.9.1.zip.sha256) · [Interactive HUD](#optional-hud) · [12-client field test](TESTING.md#apollyon-sw3)
 
-**New in 0.9.0** — BattleDim remembers the [HUD’s position and visibility](#optional-hud) for each character. Keep it next to your gear display on one character and hidden on the others. New characters start with the panel off.
+**New in 0.9.1** — Reconnecting mid-fight? A returning client can pick up the group's current graphics profiles without changing anyone else's view. You can also [save your preferred profiles for a fresh start](#startup-profiles-and-reconnects).
 
 Windows · Windower 4 (x86) · Works with or without XIris
 
@@ -29,13 +29,17 @@ The ZIP includes the matching Lua addon and DLL. GitHub's source archives requir
 
 Already in game? Type `//lua load BattleDim` in the window you want to use, or [load it on several clients](#multiple-clients). **Loading is all it takes.** About five seconds after the character and zone are stable, you'll see the selected profiles in chat. With the defaults, the message reads
 
-> [BattleDim 0.9.0] Ready! Foreground: High | Background: Low
+> [BattleDim 0.9.1] Ready! Foreground: High | Background: Low
 
 **To turn it off**, run `//lua unload BattleDim`. On normal unload, BattleDim restores that character's original settings. Remove the load line from `init.txt` if you only want to use BattleDim on demand.
 
 ## Optional HUD
 
 Type `//bdim hud` to show or hide the panel for **this character only**. It starts **off** for each new character. Use `//bdim hud on` or `//bdim hud off` to choose explicitly.
+
+![BattleDim in the foreground. Front High is highlighted, Back is Low, Music is at 100%, SFX at 55% and Weather is On. The Shush button is at the bottom right.](docs/hud.png)
+
+*In this example, the mint bar shows that High is active. Switch windows and the character left behind drops to Low. Click Shush to silence just this window, then Unmute to return to 100% music and 55% sound effects.*
 
 Drag any row and release it where you want the panel to stay. BattleDim saves the position when you release the mouse button. The next time you log in or reload the addon, the panel returns to that spot. If you hid it, it stays hidden until you show it again. Stopping BattleDim temporarily hides the panel and keeps your preference.
 
@@ -56,7 +60,7 @@ Unmute before adjusting either volume. **Edited** means a volume changed while s
 
 Use `//bdim hud reset` to move the panel back below the status icons without changing visibility. In a smaller window, BattleDim keeps the panel in view and preserves your preferred position for the next time you use a larger window.
 
-Only HUD visibility and position are saved as preferences. Fresh sessions still default to High in front and Low in the background. Temporary weather and audio changes stay local. Keep the private `data/*.hud.txt` files when updating. BattleDim stores recovery records separately.
+BattleDim remembers the panel's position and visibility **per character** in `data/*.hud.txt`. Music, SFX, Shush and temporary weather overrides stay local and are never saved as startup preferences. Keep your private `data` folder when updating.
 
 ## Pick a profile
 
@@ -68,7 +72,7 @@ Type a profile command **once in one window**, without Send. All active BattleDi
 | `//bdim medium` | **Medium** keeps your actions, monster actions and effects aimed at you. Fewer characters and effects compete for your attention. |
 | `//bdim low` | **Low** uses the same minimum settings in every window, including the one you're playing. |
 
-A fresh session starts in High with Low in the background. Choices last across zone changes.
+Profile choices last across zone changes. To use a favorite pair the next time you start the game, [save it once](#startup-profiles-and-reconnects).
 
 ### Choose a background profile
 
@@ -91,7 +95,7 @@ When you switch to another app, all game windows use the background profile. Bat
 - **Reduce everything at once** with `//bdim low`. This resets both profiles to Low, even if the foreground was already on Low.
 - **Go back to normal** after that with `//bdim high`. You'll have High in front and Low behind. To bring back a custom background, select it again.
 
-Both `//bdim high` and `//bdim medium` keep your current background choice. Reloading the addon starts a new session with the defaults.
+Both `//bdim high` and `//bdim medium` keep your current background choice. Changing profiles during a fight leaves your saved startup pair alone.
 
 When **Mireu** shows up in Domain Invasion, try `//bdim medium` mid-fight to keep your own actions and Mireu's visible while filtering some of the crowd's effects. If things still feel choppy, try `//bdim low`.
 
@@ -167,13 +171,39 @@ If you see **AUDIO PENDING**, check `//bdim audio` before using `//bdim audio re
 
 With the `init.txt` setup above, each window starts on its own. If you already have several clients open and use Windower's Send addon, `//send @all lua load BattleDim` loads BattleDim on every client receiving Send. Use `//send @all lua unload BattleDim` to unload it on all of them.
 
-For profile changes, click **Front → Medium** or type a command such as `//bdim medium` in **one** window. BattleDim shares the selection with the other clients, including those still starting up. Repeat your selection if another client joins later.
+For profile changes, click **Front → Medium** or type a command such as `//bdim medium` in **one** window. BattleDim shares the selection with other participating clients, including those still starting up.
 
 To pause a single client and restore its original settings, use `//bdim stop` there. It ignores remote profile changes while paused. A local profile command, a reload or the next login resumes switching. Pause before editing the game's settings by hand.
 
+### Startup profiles and reconnects
+
+**The running group takes priority.** On load, reload or login, BattleDim asks active clients on the same computer for their current Front and Back profiles. If a client running 0.9.1 replies during startup, the joining window adopts the pair. Joining never changes the other windows.
+
+If no one replies, BattleDim uses the pair saved for that installation. With no saved choice, it starts at **High / Low**. You can leave it that way without doing anything.
+
+| Command | What it does |
+| --- | --- |
+| `//bdim defaults` | Show the pair for a fresh start. Use `//bdim status` to check the current session. |
+| `//bdim defaults save` | Remember the current Front and Back profiles for every character using this installation. |
+| `//bdim defaults reset` | Return the startup pair to High / Low. |
+
+Save and reset only update `data/defaults.txt`. Neither changes the current session. Profile commands and HUD clicks never overwrite the saved pair.
+
+**Example.** You normally play with High in front and Medium on a second monitor. In one active window, run these commands once.
+
+```text
+//bdim high
+//bdim bg medium
+//bdim defaults save
+```
+
+In Apollyon, you switch to `//bdim low`. A character who reconnects and hears from the group joins at **Low / Low**. After you close all clients, the first one you start tomorrow uses **High / Medium** again.
+
+Use the same version on every client. Older versions cannot answer the startup request. If you reload **all** clients at once, there may be nobody left to reply, so your startup pair can take effect. To check a single reconnect, reload just one window and use `//bdim status`.
+
 ## Upgrading
 
-**Already on 0.6.x, 0.7.x or 0.8.x?** Version 0.9.0 uses the same `_battledim060.dll`. Only the Lua code and documentation changed for players.
+**Already on 0.6.0 through 0.9.0?** Version 0.9.1 uses the same `_battledim060.dll`. Your existing HUD layouts carry over.
 
 Run `//bdim stop` on each client using the old version. Resolve any **PENDING** warning before unloading it with `//lua unload BattleDim`. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
 

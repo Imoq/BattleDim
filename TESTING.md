@@ -2,6 +2,14 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Audio recovery](#audio-recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.9.1 · Startup profiles and reconnects · January 1, 2027
+
+**Offline checks.** In each of two 12-process simulations, one client saved Medium / High. All 12 loaded that pair on a fresh start. We switched to Low / Low, reloaded the twelfth client and relayed its request to the other 11. It joined at Low / Low. We repeated the test at High / Effects only. Neither rejoin changed the other clients or replaced the saved pair. A fresh start still used Medium / High. Reset left the live session alone and the next fresh start used High / Low.
+
+The lifecycle tests covered missing and malformed preferences, failed writes, unavailable IPC, interrupted startup, late replies, conflicting answers and explicit profile commands during login. They ran with both a text stub and Windower's text library. These tests simulate game events and IPC delivery. A live reconnect in FFXI still needs verification.
+
+**How to check in game.** Save a pair you like, switch to Low during a session and reload BattleDim in just one window. Check `//bdim status` for Low / Low and `//bdim defaults` for the saved pair. Switch focus and verify that the other windows stayed on Low. At the next fresh start, check the saved pair again.
+
 ## 0.9.0 · Per-character HUD layouts · January 1, 2027
 
 **Offline checks.** A fresh character started with the HUD hidden and no layout file. A drag saved once on release. Idle time, focus changes, zone transitions and cancelled drags left the file alone. Reloading in a smaller window kept the panel on screen without losing the preferred coordinates. Tests also covered explicit on and off, a hidden reset, early commands, stop and restart, login, malformed and mismatched layouts, and a failed write. Both simulated text and the installed Windower text library passed.
@@ -231,6 +239,14 @@ These commands operate on the current client. You can play without using them.
 | `//bdim test` | While idle, filter only battle effects for one background cycle and restore them on return. |
 
 Audio commands use only the current client. The profile commands use Windower IPC. A local profile command can start an idle sender. Remote profile messages affect automatic clients, including those waiting for automatic startup. They leave idle and diagnostic clients alone. A failed broadcast still lets the sender switch locally. A normal logout ends the session. A zone change restores the original settings on departure and resumes switching after arrival when possible.
+
+### Startup synchronization
+
+During the normal login delay, the new client asks once for the active profiles and waits until the next stable sample, about one second later. A zone or identity change invalidates that request. Active automatic clients reply with a request identifier and both profile names. Replies carry no character details, layout, audio or weather override. They never trigger another broadcast.
+
+If replies disagree, the most frequently reported pair wins. Ties favor Low, Medium, then High in front, followed by Low, Effects only, Medium, then High in back. A profile command received during startup overrides the side it changed. The emergency Low command sets both sides. Late and unrelated replies are ignored.
+
+The startup log records `profiles=peer`, `saved`, `factory` or `fallback`. A `+command` suffix indicates a profile selection during startup. A missing preference file uses High / Low. A malformed or unreadable file also falls back to High / Low and stays untouched until an explicit save or reset.
 
 ## Local diagnostics
 

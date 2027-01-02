@@ -134,11 +134,17 @@ function m.bghigh(id,base,expected) return setVisual(id,base,expected,high,false
 function m.bgmedium(id,base,expected) return setVisual(id,base,expected,medium,false) end
 function m.reset(id,base,expected) return setVisual(id,base,expected,baseVisual) end
 package.loaded._battledim060=m
-local sent={}
+-- Keep discovery traffic separate from explicit profile changes. A login
+-- query is allowed, a login that broadcasts a profile is not.
+local sent,discovery={},{}
 _addon={}
 windower={addon_path='./',has_focus=front,
     ffxi={get_player=function() return p end,get_info=function() return i end},
-    send_ipc_message=function(message) sent[#sent+1]=message;return true end,
+    send_ipc_message=function(message)
+        local out=message:match('^BattleDim:2:') and discovery or sent
+        out[#out+1]=message
+        return true
+    end,
     add_to_chat=function(_,s) lastMessage=s end,
     register_event=function(k,f)
         events[k]=events[k] or {}
@@ -240,7 +246,7 @@ local function barrier(path,want)
         if f then
             local line=f:read('*l')
             f:close()
-            if not want or line==want then return end
+            if line and (not want or line==want) then return line end
         end
         local t=os.clock()+0.01
         while os.clock()<t do end
@@ -276,6 +282,7 @@ emit('login',p.name)
 if slot%2==0 then emit('addon command','auto') end
 run(8)
 steady('arm from foreground or background')
+check(#discovery==1 and discovery[1]:match('^BattleDim:2:ask:'),'expected one login query')
 local required=persisted==mask and 0 or 1
 for id,v in pairs(baseVisual) do if current[id]~=v then required=required+1 end end
 check(writes()==required,'initial write count')
@@ -335,7 +342,7 @@ for _,bad in ipairs({'Other:1:low','BattleDim:2:low','BattleDim:1:low extra',
     run(2)
     steady('ignore foreign or invalid IPC')
 end
-check(writes()==beforeInvalid and #sent==0,'unexpected IPC activity')
+check(writes()==beforeInvalid and #sent==0 and #discovery==1,'unexpected IPC activity')
 check(soundWrites==0 and soundReads==0,'implicit audio activity')
 -- Leave the first cohort untouched. In the second, all twelve opt in
 -- independently, while receiving the same profile broadcasts.
@@ -546,5 +553,92 @@ if mixed then
     baseline('reloaded client restore')
     check(overlay.count==0 and not next(overlay.parts),'reloaded HUD not released')
 end
+
+-- The twelve processes share one installation, but keep their own HUDs
+-- and snapshots. Cold starts have no active peers. On a late join, relay
+-- the real query and all eleven real replies via the sandbox barriers.
+local function fresh()
+    events,queue,_addon,discovery={},{},{},{}
+    dofile('BattleDim.lua')
+    emit('load')
+    run(4)
+    check(#discovery==1 and discovery[1]:match('^BattleDim:2:ask:'),'missing discovery query')
+end
+local function cold(label,quality,background)
+    local count=#sent
+    fresh()
+    run(4)
+    steady(label,quality,background)
+    check(#discovery==1 and #sent==count,label..' rebroadcast a profile')
+    signal('ready',label..'-')
+    for n=1,#names do barrier(label..'-'..n..'.txt','ready') end
+end
+local function defaults(action,quality,background)
+    if front() then
+        local count,total,before=#sent,#discovery,writes()
+        emit('addon command','defaults',action)
+        run(3)
+        steady('defaults '..action,quality,background)
+        check(#sent==count and #discovery==total and writes()==before,'defaults affected live session')
+        signal('done',action..'-')
+    end
+    barrier(action..'-'..owner..'.txt','done')
+end
+local function rejoin(label,quality,background)
+    local prefix=label..'-'
+    local count=#sent
+    if slot==12 then
+        emit('unload')
+        baseline('reconnect restore')
+        for n=1,11 do barrier(prefix..'ready-'..n..'.txt','active') end
+        fresh()
+        signal(discovery[1],prefix..'query-')
+        for n=1,11 do emit('ipc message',barrier(prefix..'reply-'..n..'.txt')) end
+        run(4)
+        check(#discovery==1,'joining client echoed a reply')
+        signal('joined',prefix..'done-')
+    else
+        local total,before=#discovery,writes()
+        signal('active',prefix..'ready-')
+        local query=barrier(prefix..'query-12.txt')
+        emit('ipc message',query)
+        check(#discovery==total+1 and discovery[#discovery]:match('^BattleDim:2:state:'),'expected one reply')
+        signal(discovery[#discovery],prefix..'reply-')
+        barrier(prefix..'done-12.txt','joined')
+        run(4)
+        check(writes()==before and #discovery==total+1,'joining changed an active client')
+    end
+    steady(label..' in background',quality,background)
+    selectWindow(12)
+    run(4)
+    steady(label..' in foreground',quality,background)
+    selectWindow(3)
+    run(4)
+    steady(label..' on focus loss',quality,background)
+    check(#sent==count,'unexpected profile broadcast during rejoin')
+end
+selectWindow(3)
+cold('factory',high,'low')
+broadcast('medium',medium,'low')
+broadcast('bg:high',medium,'high')
+defaults('save',medium,'high')
+emit('unload')
+baseline('restore after save')
+cold('saved',medium,'high')
+broadcast('low',low,'low')
+rejoin('emergency',low,'low')
+broadcast('high',high,'low')
+broadcast('bg:effects',high,'effects')
+rejoin('custom',high,'effects')
+emit('unload')
+baseline('restore after joins')
+cold('saved-again',medium,'high')
+defaults('reset',medium,'high')
+emit('unload')
+baseline('restore after reset')
+cold('factory-again',high,'low')
+emit('unload')
+baseline('restore after defaults tests')
+check(soundWrites==6,'startup profile sync affected audio')
 print(('PASS multi slot=%d audio=ok name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d originalWeather=%d simulated=%ds'):format(
     slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,partialWrites,applied,restored,visualWrites,baseVisual[59],clock/1000))
