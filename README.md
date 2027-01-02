@@ -6,9 +6,9 @@ When you switch windows, your foreground profile follows you. If you keep severa
 
 **Playing solo?** BattleDim works with a single client, too. Drop to Medium or Low during a busy fight and switch back to High with one command.
 
-**[Download BattleDim 0.8.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.8.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.8.0.zip.sha256) · [Interactive HUD](#optional-hud) · [12-client field test](TESTING.md#apollyon-sw3)
+**[Download BattleDim 0.9.0 for Windower 4](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.9.0.zip)** · [SHA-256](https://github.com/Imoq/BattleDim/raw/refs/heads/downloads/BattleDim-0.9.0.zip.sha256) · [Interactive HUD](#optional-hud) · [12-client field test](TESTING.md#apollyon-sw3)
 
-**New in 0.8.0** — Type `//bdim hud` to show an interactive panel. Pick a graphics profile, toggle weather effects or change the volume with your mouse. Prefer the keyboard? The panel starts hidden and all existing commands still work.
+**New in 0.9.0** — BattleDim remembers the [HUD’s position and visibility](#optional-hud) for each character. Keep it next to your gear display on one character and hidden on the others. New characters start with the panel off.
 
 Windows · Windower 4 (x86) · Works with or without XIris
 
@@ -29,13 +29,17 @@ The ZIP includes the matching Lua addon and DLL. GitHub's source archives requir
 
 Already in game? Type `//lua load BattleDim` in the window you want to use, or [load it on several clients](#multiple-clients). **Loading is all it takes.** About five seconds after the character and zone are stable, you'll see the selected profiles in chat. With the defaults, the message reads
 
-> [BattleDim 0.8.0] Ready! Foreground: High | Background: Low
+> [BattleDim 0.9.0] Ready! Foreground: High | Background: Low
 
 **To turn it off**, run `//lua unload BattleDim`. On normal unload, BattleDim restores that character's original settings. Remove the load line from `init.txt` if you only want to use BattleDim on demand.
 
 ## Optional HUD
 
-Type `//bdim hud` to show or hide the panel in **this window only**. Every window starts with the HUD **off**, even if another client has it open.
+Type `//bdim hud` to show or hide the panel for **this character only**. It starts **off** for each new character. Use `//bdim hud on` or `//bdim hud off` to choose explicitly.
+
+Drag any row and release it where you want the panel to stay. BattleDim saves the position when you release the mouse button. The next time you log in or reload the addon, the panel returns to that spot. If you hid it, it stays hidden until you show it again. Stopping BattleDim temporarily hides the panel and keeps your preference.
+
+**Upgrading from 0.8.0?** Show and position the HUD once after upgrading. Earlier versions kept the position in memory only. If you added a separate `bdim hud` line to a startup script, remove it to avoid toggling your saved choice at every login. Keep `lua load BattleDim`.
 
 When the header says **Foreground**, use the left mouse button or wheel. The mint bar marks the active profile. **Switching** or **Waiting** means a change is pending.
 
@@ -50,7 +54,9 @@ When the header says **Foreground**, use the left mouse button or wheel. The min
 
 Unmute before adjusting either volume. **Edited** means a volume changed while shushed. **Retry** lets you retry an interrupted restore. A `--` means the value is temporarily unavailable.
 
-**Move the panel** by dragging any row. Use `//bdim hud on` or `//bdim hud off` to choose visibility explicitly. `//bdim hud reset` moves the panel back to the left below the status icons without changing visibility. The HUD and its position survive zoning. Stopping BattleDim, reloading it or logging out clears both choices.
+Use `//bdim hud reset` to move the panel back below the status icons without changing visibility. In a smaller window, BattleDim keeps the panel in view and preserves your preferred position for the next time you use a larger window.
+
+Only HUD visibility and position are saved as preferences. Fresh sessions still default to High in front and Low in the background. Temporary weather and audio changes stay local. Keep the private `data/*.hud.txt` files when updating. BattleDim stores recovery records separately.
 
 ## Pick a profile
 
@@ -167,7 +173,7 @@ To pause a single client and restore its original settings, use `//bdim stop` th
 
 ## Upgrading
 
-**Already on 0.6.x or 0.7.x?** The 0.8.0 HUD uses the same `_battledim060.dll`. Only the Lua code and documentation changed for players.
+**Already on 0.6.x, 0.7.x or 0.8.x?** Version 0.9.0 uses the same `_battledim060.dll`. Only the Lua code and documentation changed for players.
 
 Run `//bdim stop` on each client using the old version. Resolve any **PENDING** warning before unloading it with `//lua unload BattleDim`. Back up the existing BattleDim folder and keep its entire `data` folder. Copy the new files over the existing installation, keeping the matching Lua and DLL together. Use the same version in every window, then [load the addon](#get-started).
 
@@ -180,7 +186,7 @@ Run `//bdim stop` on each client using the old version. Resolve any **PENDING** 
 - **Waiting for a switch?** Close Config → Effects, Misc. and Misc. 2. BattleDim also waits for an unidentified menu or a zone transition. Background switching normally takes about a second.
 - **BLOCKED or PENDING?** Keep the `data` folder intact and follow [recovery and troubleshooting](TESTING.md#recovery). The DLL supports the FFXI client build tested in December 2026 and January 2027. A game update can require a new build of BattleDim.
 
-[Report a problem](https://github.com/Imoq/BattleDim/issues/new) with your version, client count, profile and what happened when you switched. Logs and recovery files contain character identifiers. Share only [redacted excerpts](TESTING.md#local-diagnostics).
+[Report a problem](https://github.com/Imoq/BattleDim/issues/new) with your version, client count, profile and what happened when you switched. Logs, saved layouts and recovery files contain character identifiers. Share only [redacted excerpts](TESTING.md#local-diagnostics).
 
 [Build from source](TESTING.md#build-from-source) · [Diagnostic commands](TESTING.md#diagnostic-commands) · [What we've tested](TESTING.md)
 

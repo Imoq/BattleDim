@@ -787,11 +787,11 @@ do
 
     levels[10],levels[9]=61,87
     load();run(8000)
-    check(_addon.version=='0.8.0','unexpected Lua version')
+    check(_addon.version=='0.9.0','unexpected Lua version')
     local function plainNotice()
         return (msg[#msg]:gsub('[\030\031].',''))
     end
-    check(plainNotice()=='[BattleDim 0.8.0] Ready! Foreground: High | Background: Low','startup notice')
+    check(plainNotice()=='[BattleDim 0.9.0] Ready! Foreground: High | Background: Low','startup notice')
     local startWrites,startProbes,ipc=written,probes,#sent
     for _,alias in ipairs({'shush','mute','unmute','unshush'}) do
         cmd(alias,'reset');last('without arguments')
@@ -971,12 +971,21 @@ do
         check(ev.mouse(0,tx+3,ty+3,0,false),'move')
         check(ev.mouse(2,tx+3,ty+3,0,false),'drop')
     end
+    local layoutFile='data/6-9876-Aster.hud.txt'
+    local function layoutText()
+        local f=io.open(layoutFile,'r')
+        if not f then return end
+        local s=f:read('*l')
+        f:close()
+        return s
+    end
     queue={};load()
     local before=probes
     run(9000);expect(fg);check(not package.loaded.texts and probes==before,'not opt-in')
     local ipc,vis,sound=#sent,visualWrites,written
     cmd('hud','off');cmd('hud','reset');cmd('hud','oops');last('Use //bdim hud')
     cmd('hud','on','off');check(not package.loaded.texts,'invalid command enabled HUD')
+    check(not layoutText(),'created a layout without opting in')
     box.pending=true
     cmd('HUD');panel('Foreground','Front High Back Low','Music 87% SFX 56%','Weather On')
     check(not ev.mouse(1,60,195,0,false),'click before measurement')
@@ -1089,15 +1098,77 @@ do
     expect(low);box.fault=nil;cmd('high');run(1500);expect(fg)
     cmd('hud','on');panel('Front High')
     cmd('stop');done(42);check(not box.shown,'visible after stop');hidden()
-    start(42);check(not box.shown,'stop kept opt-in')
+    start(42);panel('Foreground')
     cmd('hud','on');panel('Foreground');ev.unload();done(42)
     check(not box.shown and box.deletes==4 and not next(parts) and not next(box.ids),'unload cleanup')
-    queue={};load();run(8000);check(not box.shown,'sticky opt-in')
+    queue={};load();run(8000);panel('Foreground')
+    do
+        local function reload()
+            ev.unload();done(42)
+            queue={};load();run(8000);expect(fg)
+        end
+        local function at(x,y)
+            panel('Foreground')
+            check(box.x==x and box.y==y,'unexpected HUD coordinates '..box.x..','..box.y)
+            fit()
+        end
+        local function putLayout(line)
+            local f=assert(io.open(layoutFile,'w'))
+            assert(f:write(line..'\n'));assert(f:close())
+        end
+        local count,ioOpen,requests=0,io.open,#sent
+        io.open=function(path,how)
+            if path=='./'..layoutFile and how=='w' then count=count+1 end
+            return ioOpen(path,how)
+        end
+        cmd('hud','on')
+        check(ev.mouse(1,40,170,0,false),'start move')
+        for x=50,450,10 do ev.mouse(0,x,230,0,false) end
+        check(count==0,'saved before release')
+        check(ev.mouse(2,450,230,0,false),'end move')
+        at(426,220);check(count==1,'save once per drop')
+        local saved=layoutText()
+        check(saved=='hud 1 6-9876-Aster 1 426 220','unexpected layout')
+        ev.mouse(1,450,230,0,false);ev.mouse(0,120,110,0,false)
+        lose();run(2500);gain();run(2500);at(426,220)
+        ev['outgoing chunk'](0x00D);ev['incoming chunk'](0x00A);run(4000)
+        at(426,220);check(count==1,'focus or zone wrote layout')
+        ui.ui_x_res,ui.ui_y_res=500,260
+        reload();at(263,176);check(count==1 and layoutText()==saved,'clamp persisted')
+        ui.ui_x_res,ui.ui_y_res=800,600
+        reload();at(426,220);check(count==1,'startup rewrote layout')
+        cmd('hud','off');reload();check(not box.shown,'off did not persist')
+        cmd('hud');at(426,220)
+        cmd('hud','off');cmd('hud','reset');reload()
+        check(not box.shown,'reset changed visibility')
+        cmd('hud','on');at(16,160)
+        drag(3,204,90);cmd('hud','reset');reload();at(16,160)
+        io.open=ioOpen
+        for _,bad in ipairs({'hud 1 8-9876-Aster 1 88 90','hud 1 6-777-Aster 1 88 90',
+                'hud 1 6-9876-Birch 1 88 90','hud 1 6-9876-Aster 1 -30 2',
+                'hud 1 6-9876-Aster 1 56','unexpected'}) do
+            putLayout(bad);reload()
+            check(not box.shown and layoutText()==bad,'loaded or rewrote invalid HUD preference')
+        end
+        io.open=function(path,how)
+            if path=='./'..layoutFile and how=='w' then return nil,'read only',13 end
+            return ioOpen(path,how)
+        end
+        cmd('hud','on');at(16,160);last('HUD change is temporary')
+        drag(1,315,109);at(315,109);check(layoutText()=='unexpected','read-only write')
+        io.open=ioOpen
+        cmd('hud','on');reload();at(315,109)
+        ev.logout();ev.login(p.name);run(8000);at(315,109)
+        check(#sent==requests,'HUD preference IPC')
+        cmd('hud','off');ev.unload()
+        queue={};load();cmd('hud','on');run(8000);at(315,109)
+        print('PASS 090 HUD visibility, saved positions, no idle writes, clamping, cancelled drag, early command, reset, login, reload, invalid preferences and write errors')
+    end
     box.primFault=true
-    ev.logout();cmd('hud','on');ev.login(p.name);run(8000);panel('Foreground')
+    ev.unload();queue={};load();run(8000);panel('Foreground')
     for _,r in ipairs(box.rows) do check(r.bg and not next(parts),'fallback after partial frame creation') end
     ev.logout();check(not box.shown,'visible at logout')
-    ev.login(p.name);run(8000);check(not box.shown,'opt-in crossed login')
+    ev.login(p.name);run(8000);panel('Foreground')
     ev.unload();done(42)
     print('PASS 072 HUD '..(realTexts and 'Windower texts.lua' or 'mock')..' opt-in, profiles, focus, delayed extents, 2/1 frame, four-row drag, audio, weather, fallback, zone and cleanup')
 end

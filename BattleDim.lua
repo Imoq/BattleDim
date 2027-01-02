@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- BattleDim by Imoq and Teo (ChatGPT). Per-character, session-only Windower 4 addon.
+-- BattleDim by Imoq and Teo (ChatGPT). Only the HUD layout is a saved preference.
 _addon.name='BattleDim'
 _addon.author='Imoq & Teo (ChatGPT)'
-_addon.version='0.8.0'
+_addon.version='0.9.0'
 _addon.commands={'bdim'}
 
 -- Profiles are native FFXI settings. Old Effects-only journals remain recoverable.
@@ -516,6 +516,39 @@ do
     local px,py,pitch=homeX,homeY,20
     local width,hover,picker,press,dirty,bound
     local ignoreUntil=0
+    -- Keep the preferred coordinates separate from the current screen position.
+    -- A smaller window can clamp the panel without overwriting its usual home.
+    local layout
+    local function encode(p)
+        return ('hud 1 %s %d %d %d'):format(p.key,p.show and 1 or 0,p.x,p.y)
+    end
+    function hud.restore(c)
+        local p={key=c.key,note=root..c.key..'.hud.txt',show=false,x=homeX,y=homeY}
+        local ok,s=pcall(read_note,p,true)
+        if ok and s=='clean' then
+            p.saved=encode(p) -- No file until the player changes a preference.
+        elseif ok and s then
+            local key,on,x,y=s:match('^hud 1 (%S+) ([01]) (%d+) (%d+)$')
+            if key==c.key and #x<=5 and #y<=5 then
+                p.show,p.x,p.y,p.saved=on=='1',tonumber(x),tonumber(y),s
+            else
+                record(c,'HUD ignored invalid layout. Starting hidden.')
+            end
+        else
+            record(c,'HUD layout unavailable. Starting hidden.')
+        end
+        layout,hud.enabled,px,py=p,p.show,p.x,p.y
+    end
+    local function save(c)
+        local p=layout
+        if not p or not c or p.key~=c.key then return end
+        local line=encode(p)
+        if line==p.saved then return end
+        local ok,written=pcall(mark,p,line)
+        if ok and written then p.saved=line;return end
+        p.saved=nil
+        report(c,'HUD layout write or verification failed.','HUD change is temporary. Check the data folder.')
+    end
     local choices={
         front={{'high',9},{'medium',9},{'low',9}},
         back={{'high',6},{'medium',7},{'effects',8},{'low',6}}
@@ -687,6 +720,9 @@ do
         return t
     end
     local function cancel()
+        if press and press.drag and layout then
+            px,py,dirty=layout.x,layout.y,true
+        end
         if hover or picker then dirty=true end
         hover,picker,press=nil,nil,nil
     end
@@ -717,7 +753,7 @@ do
             sample=c.verify
         elseif not dirty and state==prevState and c.quality==prevFront and c.background==prevBack
             and c.weather==prevWeather then
-            if awaitSize then place(px,py) end
+            if awaitSize then place(layout.x,layout.y) end
             return
         end
         prevState,prevFront,prevBack,prevWeather=state,c.quality,c.background,c.weather
@@ -730,7 +766,9 @@ do
             end
             if not last then t:show() end
         end
-        if changed or awaitSize then place(px,py) end
+        if changed or awaitSize or dirty then
+            if press and press.drag then place(px,py) else place(layout.x,layout.y) end
+        end
         last,dirty=text,false
         if not bound then
             windower.register_event('mouse',hud.mouse)
@@ -814,7 +852,13 @@ do
                     picker,hover,dirty=nil,nil,true
                     hud.update()
                 end
-                if last then place(held.px+dx,held.py+dy) end
+                if last then
+                    place(held.px+dx,held.py+dy)
+                    if kind==2 and not awaitSize and usable(same(session)) then
+                        layout.x,layout.y=math.floor(px),math.floor(py)
+                        save(session)
+                    end
+                end
             elseif kind==2 and held.target==target and held.side==picker then
                 activate(target)
             end
@@ -852,6 +896,7 @@ do
     function hud.close(unload)
         hud.enabled=false
         hud.hide()
+        layout=nil
         px,py=homeX,homeY
         if unload then
             removeFrame()
@@ -865,18 +910,30 @@ do
         if select('#',...)>1 or (arg and arg~='on' and arg~='off' and arg~='reset') then
             return say('Use //bdim hud [on|off|reset]')
         end
+        local c,i=identity()
+        if not c or not usable(i) or (session and session.key~=c.key) then
+            return say('Wait for login and zoning to finish before changing the HUD.')
+        end
+        if not layout or layout.key~=c.key then hud.restore(c) end
+        cancel()
         if arg=='reset' then
-            cancel()
+            layout.x,layout.y,dirty=homeX,homeY,true
             px,py=homeX,homeY
-            if last then hud.update();place(px,py) end
-            return say('HUD position reset.')
+            if last then hud.update() end
+            say('HUD position reset.')
+            return save(c)
         end
         hud.enabled=arg=='on' or (arg==nil and not hud.enabled)
-        if not hud.enabled then hud.hide();return say('HUD off.') end
-        hud.update(true)
-        if hud.enabled then
+        if not hud.enabled then
+            hud.hide()
+            say('HUD off.')
+        else
+            hud.update(true)
+            if not hud.enabled then return end
             say(last and 'HUD on. Click to change. Drag to move. //bdim hud to hide.' or 'HUD on. Waiting for BattleDim.')
         end
+        layout.show=hud.enabled
+        save(c)
     end
 end
 
@@ -1249,6 +1306,7 @@ local function start(mode,loginKey,quality,background)
     if mode=='auto' then
         c.quality=quality or 'high'
         c.background=background or 'low'
+        hud.restore(c)
     end
     session=c
     local settings=mode=='auto' and (' front '..fmt(effect_target(c,true))..' back '..fmt(effect_target(c,false))..level_label(c)) or ''

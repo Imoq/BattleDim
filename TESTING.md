@@ -2,6 +2,14 @@
 
 [Player setup](README.md#get-started) · [Recovery](#recovery) · [Audio recovery](#audio-recovery) · [Diagnostics](#diagnostic-commands) · [Build from source](#build-from-source) · [Offline tests](#offline-tests)
 
+## 0.9.0 · Per-character HUD layouts · January 1, 2027
+
+**Offline checks.** A fresh character started with the HUD hidden and no layout file. A drag saved once on release. Idle time, focus changes, zone transitions and cancelled drags left the file alone. Reloading in a smaller window kept the panel on screen without losing the preferred coordinates. Tests also covered explicit on and off, a hidden reset, early commands, stop and restart, login, malformed and mismatched layouts, and a failed write. Both simulated text and the installed Windower text library passed.
+
+Two groups of 12 simulated clients shared a data directory within each group. In the second group, each client saved a different position. Six left the HUD visible and six hid it. After the addons reloaded, each client recovered its own position and visibility. Graphics started at High in front and Low behind.
+
+**In-game check.** Imoq loaded BattleDim on one character, moved the visible HUD and reloaded the addon. About five seconds later the HUD reappeared in the same spot without another HUD command. The 12-client results above come from the offline tests.
+
 ## 0.8.0 · Interactive HUD · January 1, 2027
 
 **Offline checks.** A simulated screen with the installed Windower text library and a separate text stub both passed. Tests covered profile selections, local weather, volume clicks and wheel steps, limits, Shush and restore, drag thresholds, blocked events, focus changes, zoning and hidden panels. Two groups of 12 simulated clients replayed profile changes. The second group used mouse input in the focused window and checked that opening the picker and changing sound sent no IPC messages.

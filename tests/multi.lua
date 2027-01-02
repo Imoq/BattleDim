@@ -228,8 +228,8 @@ local function baseline(label)
     check(mask==original,label)
     profileIs(baseVisual,label)
 end
-local function signal(s)
-    local f=assert(io.open('ready-'..slot..'.txt','w'))
+local function signal(s,prefix)
+    local f=assert(io.open((prefix or 'ready-')..slot..'.txt','w'))
     assert(f:write(s..'\n'))
     assert(f:close())
 end
@@ -344,7 +344,7 @@ if mixed then
     windower.prim={
         create=function(id) assert(not overlay.parts[id]);overlay.parts[id]={} end,
         set_color=function() end,
-        set_position=function(id,x,y) overlay.parts[id].x=x end,
+        set_position=function(id,x,y) overlay.parts[id].x,overlay.parts[id].y=x,y end,
         set_size=function() end,
         set_visibility=function(id,on) overlay.parts[id].visible=on end,
         delete=function(id) overlay.parts[id]=nil end
@@ -496,6 +496,23 @@ steady('arm before unload')
 broadcast('bg:high',high,'high')
 broadcast('medium',medium,'high')
 if writes()>manualStop then checkJournal() end
+-- Save a different position in each client, leaving half the panels off.
+local hudX,hudY,hudOn,beforeHud=60+16*slot,60+4*slot,slot%2==1,#sent
+if mixed then
+    for n=1,#names do
+        selectWindow(n)
+        run(3)
+        if front() then
+            emit('mouse',1,36,170,0,false)
+            emit('mouse',0,hudX+20,hudY+10,0,false)
+            emit('mouse',2,hudX+20,hudY+10,0,false)
+            local frame=overlay.parts.BattleDimHUD_body
+            check(frame and frame.visible and frame.x==hudX and frame.y==hudY,'individual drag')
+            if not hudOn then emit('addon command','hud','off') end
+        end
+    end
+    check(overlay.visible==(hudOn and 4 or 0),'HUD visibility before unload')
+end
 emit('unload')
 baseline('unload restore')
 check(overlay.count==0 and not next(overlay.parts),'HUD not released')
@@ -507,6 +524,27 @@ check((shown>=4 or original==visible) and (applied>=4 or original==filtered),
     'foreground/background transition coverage')
 if original~=visible and original~=filtered then
     check(restored>=5,'three zone restores, stop and unload')
+end
+if mixed then
+    -- All workers use the same directory. Finish every save before reading
+    -- preferences back from a fresh addon instance, including hidden panels.
+    signal('saved','hud-')
+    for n=1,#names do barrier('hud-'..n..'.txt','saved') end
+    events,queue,_addon={},{},{}
+    dofile('BattleDim.lua')
+    emit('load')
+    run(8)
+    steady('reload defaults')
+    check(overlay.visible==(hudOn and 4 or 0),'wrong HUD visibility on reload')
+    if not hudOn then emit('addon command','hud','on') end
+    local frame=overlay.parts.BattleDimHUD_body
+    check(frame and frame.visible and frame.x==hudX and frame.y==hudY,'wrong HUD position on reload')
+    local text=table.concat(overlay.lines,' '):gsub('%s+',' ')
+    check(text:find('Front High Back Low',1,true),'temporary profiles persisted')
+    check(#sent==beforeHud and soundWrites==6,'HUD preferences affected IPC or sound')
+    emit('unload')
+    baseline('reloaded client restore')
+    check(overlay.count==0 and not next(overlay.parts),'reloaded HUD not released')
 end
 print(('PASS multi slot=%d audio=ok name=%s set=%s original=0x%05X visible=0x%05X filtered=0x%05X show=%d partial=%d apply=%d restore=%d visual=%d originalWeather=%d simulated=%ds'):format(
     slot,p.name,mixed and 'mixed' or 'varied',original,visible,filtered,shown,partialWrites,applied,restored,visualWrites,baseVisual[59],clock/1000))
